@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import FollowButton from '../components/FollowButton';
 import ReportModal from '../components/ReportModal';
+import DonationPanel from '../components/DonationPanel';
 
 export default function RescueProfile() {
   const { id } = useParams(); 
@@ -21,6 +22,7 @@ export default function RescueProfile() {
   const [activeTab, setActiveTab] = useState('feed'); 
   const [viewMode, setViewMode] = useState('grid'); 
   const [isAddingAnimal, setIsAddingAnimal] = useState(false);
+  const [isDonateOpen, setIsDonateOpen] = useState(false);
   const [isTeamMember, setIsTeamMember] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -223,9 +225,14 @@ export default function RescueProfile() {
                 <button className="flex-1 bg-socal-sand hover:bg-socal-sand-border text-socal-ink font-bold py-2 rounded-lg text-sm transition-colors border border-socal-sand-border flex items-center justify-center gap-1">
                   Message
                 </button>
-                <button className="flex-1 bg-socal-orange-light hover:bg-socal-orange text-socal-orange-dark hover:text-white font-bold py-2 rounded-lg text-sm transition-colors border border-socal-orange/30 flex items-center justify-center gap-1">
-                  <HeartHandshake size={16} /> Donate
-                </button>
+                {rescue.is_verified && (
+                  <button
+                    onClick={() => setIsDonateOpen(true)}
+                    className="flex-1 bg-socal-orange-light hover:bg-socal-orange text-socal-orange-dark hover:text-white font-bold py-2 rounded-lg text-sm transition-colors border border-socal-orange/30 flex items-center justify-center gap-1"
+                  >
+                    <HeartHandshake size={16} /> Donate
+                  </button>
+                )}
               </>
             )}
             <button onClick={handleShare} className="p-2 bg-socal-sand hover:bg-socal-sand-border text-socal-ink rounded-lg transition-colors border border-socal-sand-border">
@@ -323,7 +330,7 @@ export default function RescueProfile() {
 
         {/* ACCOUNTABILITY / STATS TAB */}
         {activeTab === 'accountability' && (
-          <div className="p-6">
+          <div className="p-6 space-y-4">
             <h3 className="font-black text-socal-ink mb-4 flex items-center gap-2"><DollarSign size={20} className="text-emerald-500"/> Financial Accountability</h3>
             <div className="bg-white border border-socal-sand-border rounded-xl p-5 shadow-sm text-center">
               <p className="text-slate-500 text-sm mb-4">Transparent tracking of Care Funds and direct donations.</p>
@@ -337,6 +344,14 @@ export default function RescueProfile() {
                   <p className="text-[10px] uppercase font-bold text-slate-400">Animals Assisted</p>
                 </div>
               </div>
+              {rescue.is_verified && (
+                <button
+                  onClick={() => setIsDonateOpen(true)}
+                  className="w-full mb-3 bg-socal-plum hover:bg-socal-plum-dark text-white font-bold py-3 rounded-xl text-sm shadow-sm transition-colors flex items-center justify-center gap-2"
+                >
+                  <HeartHandshake size={16} /> Donate to {rescue.name}
+                </button>
+              )}
               <button className="text-socal-orange-dark font-bold text-sm hover:underline">View Public Ledger & Receipts</button>
             </div>
           </div>
@@ -357,6 +372,21 @@ export default function RescueProfile() {
         )}
 
       </div>
+
+      {/* --- GENERAL RESCUE DONATION MODAL --- */}
+      {isDonateOpen && (
+        <div className="fixed inset-0 bg-socal-ink/60 backdrop-blur-sm z-50 flex justify-center items-end sm:items-center p-0 sm:p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl shadow-2xl">
+            <DonationPanel
+              donationType="rescue"
+              rescue={rescue}
+              session={session}
+              onClose={() => setIsDonateOpen(false)}
+              onSuccess={() => setRefreshKey((prev) => prev + 1)}
+            />
+          </div>
+        </div>
+      )}
 
       <ReportModal
         isOpen={isAddingAnimal}

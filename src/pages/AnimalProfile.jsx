@@ -89,24 +89,74 @@ export default function AnimalProfile() {
         description: animalData.funding_description || ''
       });
 
-      if (animalData.handler_id) {
+      // Resolve rescue via rescue_partner_id first, then handler_id / team membership
+      let resolvedRescue = null;
+      if (animalData.rescue_partner_id) {
+        const { data: partnerRescue } = await supabase
+          .from('rescue_partners')
+          .select('*')
+          .eq('id', animalData.rescue_partner_id)
+          .maybeSingle();
+        if (partnerRescue) resolvedRescue = partnerRescue;
+      }
+
+      if (!resolvedRescue && animalData.handler_id) {
         const { data: handlerRescue } = await supabase
           .from('rescue_partners')
           .select('*')
           .eq('user_id', animalData.handler_id)
           .maybeSingle();
-        if (handlerRescue) setRescue(handlerRescue);
+
+        if (handlerRescue) {
+          resolvedRescue = handlerRescue;
+        } else {
+          const { data: teamMembership } = await supabase
+            .from('rescue_team_members')
+            .select('rescue_id')
+            .eq('user_id', animalData.handler_id)
+            .maybeSingle();
+
+          if (teamMembership?.rescue_id) {
+            const { data: teamRescue } = await supabase
+              .from('rescue_partners')
+              .select('*')
+              .eq('id', teamMembership.rescue_id)
+              .maybeSingle();
+            if (teamRescue) resolvedRescue = teamRescue;
+          }
+        }
       }
+
+      setRescue(resolvedRescue);
     }
 
     if (currentSession?.user?.id) {
+      let verified = false;
       const { data: rescueData } = await supabase
         .from('rescue_partners')
         .select('is_verified')
         .eq('user_id', currentSession.user.id)
         .maybeSingle();
         
-      if (rescueData?.is_verified) setIsVerifiedRescue(true);
+      if (rescueData?.is_verified) {
+        verified = true;
+      } else {
+        const { data: memberData } = await supabase
+          .from('rescue_team_members')
+          .select('rescue_id')
+          .eq('user_id', currentSession.user.id)
+          .maybeSingle();
+
+        if (memberData?.rescue_id) {
+          const { data: memberRescue } = await supabase
+            .from('rescue_partners')
+            .select('is_verified')
+            .eq('id', memberData.rescue_id)
+            .maybeSingle();
+          if (memberRescue?.is_verified) verified = true;
+        }
+      }
+      setIsVerifiedRescue(verified);
     }
 
     const { data: sightingsData } = await supabase.from('sightings').select('*').eq('animal_id', id).order('created_at', { ascending: false });
@@ -116,6 +166,24 @@ export default function AnimalProfile() {
     if (count !== null) setAbuseReportsCount(count);
 
     setLoading(false);
+  };
+
+  // Quietly refresh Care Fund total after a Stripe payment without resetting the UI
+  const refreshFundsRaised = async () => {
+    const { data } = await supabase
+      .from('animals')
+      .select('funds_raised')
+      .eq('id', id)
+      .maybeSingle();
+    if (data) {
+      setAnimal((prev) => (prev ? { ...prev, funds_raised: data.funds_raised } : prev));
+    }
+  };
+
+  const scheduleFundsRefresh = () => {
+    setTimeout(refreshFundsRaised, 2000);
+    setTimeout(refreshFundsRaised, 4500);
+    setTimeout(refreshFundsRaised, 8000);
   };
 
   const handleToggle = async (field, currentValue) => {
@@ -238,7 +306,9 @@ export default function AnimalProfile() {
     return acc;
   }, []);
 
-  const percentFunded = animal.funding_goal > 0 ? Math.min(100, Math.round((animal.funds_raised / animal.funding_goal) * 100)) : 0;
+  const fundsRaised = Number(animal.funds_raised || 0);
+  const fundingGoal = Number(animal.funding_goal || 0);
+  const percentFunded = fundingGoal > 0 ? Math.min(100, Math.round((fundsRaised / fundingGoal) * 100)) : 0;
 
   const detailsConfig = [
     { key: 'type', label: 'Species', inputType: 'select', options: ['Dog', 'Cat', 'Other'] },
@@ -364,9 +434,9 @@ export default function AnimalProfile() {
         )}
 
         {/* --- CARE FUND PUBLIC DISPLAY & DONATION PANEL --- */}
-        {(animal.funding_goal > 0 || (isCurrentHandler && isVerifiedRescue)) && (
+        {(fundingGoal > 0 || fundsRaised > 0 || rescue?.is_verified || (isCurrentHandler && isVerifiedRescue)) && (
           <div className="bg-white rounded-xl shadow-sm border border-emerald-200/80 p-4">
-            {animal.funding_goal > 0 && (
+            {(fundingGoal > 0 || fundsRaised > 0) && (
               <>
                 <div className="flex justify-between items-end mb-2">
                   <div>
@@ -374,19 +444,27 @@ export default function AnimalProfile() {
                       <Heart size={16} className="text-emerald-500 fill-emerald-500" /> Care Fund
                     </h3>
                     <p className="text-xs font-medium text-slate-500 mt-1">
-                      <span className="text-emerald-700 font-bold">${animal.funds_raised}</span> raised of ${animal.funding_goal}
+                      <span className="text-emerald-700 font-bold">${fundsRaised.toFixed(2)}</span>{' '}
+                      {fundingGoal > 0 ? `raised of $${fundingGoal}` : 'raised so far'}
                     </p>
                   </div>
-                  <span className="text-sm font-black text-emerald-600">{percentFunded}%</span>
+                  {fundingGoal > 0 && (
+                    <span className="text-sm font-black text-emerald-600">{percentFunded}%</span>
+                  )}
                 </div>
-                <div className="w-full bg-socal-sand rounded-full h-3 mb-4 overflow-hidden border border-socal-sand-border">
-                  <div className="bg-emerald-500 h-3 rounded-full transition-all" style={{ width: `${percentFunded}%` }}></div>
-                </div>
+
+                {fundingGoal > 0 && (
+                  <div className="w-full bg-socal-sand rounded-full h-3 mb-4 overflow-hidden border border-socal-sand-border">
+                    <div className="bg-emerald-500 h-3 rounded-full transition-all" style={{ width: `${percentFunded}%` }}></div>
+                  </div>
+                )}
+
                 {animal.funding_description && (
                   <div className="bg-socal-sand/70 p-3 rounded-lg border border-socal-sand-border mb-4">
                     <p className="text-sm text-socal-ink whitespace-pre-wrap">{animal.funding_description}</p>
                   </div>
                 )}
+
                 {animal.funding_receipt_urls?.length > 0 && (
                   <div className="mb-4">
                     <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1"><FileText size={14} /> Documents</p>
@@ -402,12 +480,15 @@ export default function AnimalProfile() {
               </>
             )}
 
-            {rescue && (
+            {rescue?.is_verified && (
               <div className="mt-4">
-                <DonationPanel 
-                  type="animal" 
-                  targetName={displayName} 
-                  isVerified={rescue.is_verified} 
+                <DonationPanel
+                  donationType="animal"
+                  animal={animal}
+                  animalName={displayName}
+                  rescue={rescue}
+                  session={session}
+                  onSuccess={scheduleFundsRefresh}
                 />
               </div>
             )}

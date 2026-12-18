@@ -3,10 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { 
   User, Mail, Phone, Building, FileText, 
-  ShieldCheck, Check, Heart, CreditCard, Trash2, AlertTriangle, ChevronRight,
+  ShieldCheck, Check, Heart, Trash2, AlertTriangle, ChevronRight,
   Activity, Camera, Car, Calendar, MessageSquare, X
 } from 'lucide-react';
 import TeamManager from '../components/TeamManager';
+import StripeOnboardingCard from '../components/StripeOnboardingCard';
 
 const FOSTER_PREFS = ['Emergency / Short-Term', 'Medical / Post-Op', 'Large Breeds', 'Bottle Babies / Maternity'];
 const VOLUNTEER_CAPS = ['Transport / Relay', 'Photography / Video', 'Event Staff', 'Dog Walker / Socializer', 'Admin / Social Media'];
@@ -23,6 +24,7 @@ export default function ProfileSettings() {
   const [avatarError, setAvatarError] = useState(false);
   
   const [isVerified, setIsVerified] = useState(false);
+  const [rescueStripeState, setRescueStripeState] = useState(null);
   const [fosterCompletion, setFosterCompletion] = useState(0);
   const [workspaceId, setWorkspaceId] = useState(null);
   const [teamRole, setTeamRole] = useState(null); 
@@ -105,6 +107,12 @@ export default function ProfileSettings() {
       if (rescueData) {
         setWorkspaceId(rescueData.id);
         setIsVerified(rescueData.is_verified);
+        setRescueStripeState({
+          stripeAccountId: rescueData.stripe_account_id || null,
+          cardPaymentsStatus: rescueData.stripe_card_payments_status || 'inactive',
+          payoutsStatus: rescueData.stripe_payouts_status || 'inactive',
+          requirementsStatus: rescueData.stripe_requirements_status || 'currently_due',
+        });
         setFormData(prev => ({
           ...prev, 
           orgName: rescueData.name || '', 
@@ -205,6 +213,12 @@ export default function ProfileSettings() {
 
       setWorkspaceId(rescue.id);
       setTeamRole(assignedRole);
+      setRescueStripeState({
+        stripeAccountId: null,
+        cardPaymentsStatus: 'inactive',
+        payoutsStatus: 'inactive',
+        requirementsStatus: 'currently_due',
+      });
       setActiveTab('workspace');
       setIsSetupRescueOpen(false);
     } else {
@@ -309,6 +323,7 @@ export default function ProfileSettings() {
       alert("Rescue Organization has been successfully deleted.");
       setWorkspaceId(null);
       setTeamRole(null);
+      setRescueStripeState(null);
       setActiveTab('personal');
       setIsDeletingRescue(false);
     }
@@ -749,27 +764,14 @@ export default function ProfileSettings() {
         {activeTab === 'workspace' && workspaceId && (
           <>
             <TeamManager workspaceId={workspaceId} currentUserRole={teamRole} />
-            
-            <div className="bg-emerald-50 rounded-2xl p-5 border border-emerald-200 shadow-sm mt-6">
-              <div className="flex items-start gap-4">
-                <div className="bg-emerald-100 p-3 rounded-full shrink-0">
-                  <CreditCard size={24} className="text-emerald-600" />
-                </div>
-                <div>
-                  <h3 className="font-black text-emerald-900 mb-1">Stripe Connect</h3>
-                  <p className="text-xs text-emerald-700 leading-relaxed mb-4">
-                    Link your organization's bank account via Stripe to accept transparent Care Fund donations directly from the community.
-                  </p>
-                  <button 
-                    onClick={() => alert("Stripe OAuth routing will go here")}
-                    disabled={!isVerified || teamRole !== 'owner'}
-                    className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-300 text-white text-sm font-bold py-2.5 px-4 rounded-lg shadow-sm transition-colors flex items-center gap-2"
-                  >
-                    {teamRole !== 'owner' ? 'Owner Access Required' : isVerified ? 'Connect Stripe Account' : 'Verification Required First'}
-                  </button>
-                </div>
-              </div>
-            </div>
+
+            <StripeOnboardingCard
+              rescueId={workspaceId}
+              isVerified={isVerified}
+              teamRole={teamRole}
+              session={session}
+              initialStripeState={rescueStripeState}
+            />
 
             {/* --- RESCUE DANGER ZONE (OWNERS ONLY) --- */}
             {teamRole === 'owner' && (
