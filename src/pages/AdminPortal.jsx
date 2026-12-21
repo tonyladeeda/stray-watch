@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import {
   ShieldCheck, Building, Heart, Users, Check, X, AlertTriangle,
-  Home, Megaphone, Plus, Trash2, Eye, EyeOff, ShieldAlert, LogOut, UserPlus
+  Home, Megaphone, Plus, Trash2, Eye, EyeOff, ShieldAlert, LogOut, UserPlus,
+  Mail, Download, Copy, Search
 } from 'lucide-react';
 
 export default function AdminPortal() {
@@ -10,7 +11,7 @@ export default function AdminPortal() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Main CMS Section: 'applications' | 'ads' | 'reports' | 'team'
+  // Main CMS Section: 'applications' | 'ads' | 'reports' | 'team' | 'waitlist'
   const [section, setSection] = useState('applications');
 
   // Applications sub-state
@@ -38,6 +39,12 @@ export default function AdminPortal() {
   // Admin Team state
   const [adminUsers, setAdminUsers] = useState([]);
   const [newAdminEmail, setNewAdminEmail] = useState('');
+
+  // Waitlist state
+  const [waitlist, setWaitlist] = useState([]);
+  const [waitlistRoleFilter, setWaitlistRoleFilter] = useState('all');
+  const [waitlistSearch, setWaitlistSearch] = useState('');
+  const [copiedId, setCopiedId] = useState(null);
 
   useEffect(() => {
     checkAdminAccess();
@@ -72,12 +79,13 @@ export default function AdminPortal() {
 
   const fetchAllCmsData = async () => {
     setLoading(true);
-    const [rescues, fosters, feedAds, reports, admins] = await Promise.all([
+    const [rescues, fosters, feedAds, reports, admins, signups] = await Promise.all([
       supabase.from('rescue_partners').select('*').order('created_at', { ascending: false }),
       supabase.from('foster_applications').select('*').order('created_at', { ascending: false }),
       supabase.from('feed_ads').select('*').order('created_at', { ascending: false }),
       supabase.from('abuse_reports').select('*, animals(name, status)').order('created_at', { ascending: false }),
-      supabase.from('admin_users').select('*').order('created_at', { ascending: true })
+      supabase.from('admin_users').select('*').order('created_at', { ascending: true }),
+      supabase.from('waitlist_signups').select('*').order('created_at', { ascending: false })
     ]);
 
     if (rescues.data) setRescueApps(rescues.data);
@@ -85,6 +93,7 @@ export default function AdminPortal() {
     if (feedAds.data) setAds(feedAds.data);
     if (reports.data) setAbuseReports(reports.data);
     if (admins.data) setAdminUsers(admins.data);
+    if (signups.data) setWaitlist(signups.data);
 
     setLoading(false);
   };
@@ -203,6 +212,66 @@ export default function AdminPortal() {
     if (!error) setAdminUsers(adminUsers.filter(a => a.id !== adminRow.id));
   };
 
+  // --- WAITLIST ---
+  const filteredWaitlist = waitlist.filter(entry => {
+    const matchesRole = waitlistRoleFilter === 'all' || entry.role === waitlistRoleFilter;
+    const q = waitlistSearch.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (entry.email || '').toLowerCase().includes(q) ||
+      (entry.role || '').toLowerCase().includes(q);
+    return matchesRole && matchesSearch;
+  });
+
+  const handleCopyEmail = async (entry) => {
+    try {
+      await navigator.clipboard.writeText(entry.email);
+      setCopiedId(entry.id);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      alert(`Email: ${entry.email}`);
+    }
+  };
+
+  const handleDeleteWaitlistEntry = async (entry) => {
+    if (!window.confirm(`Remove ${entry.email} from the waitlist?`)) return;
+    const { error } = await supabase.from('waitlist_signups').delete().eq('id', entry.id);
+    if (!error) {
+      setWaitlist(waitlist.filter(item => item.id !== entry.id));
+    } else {
+      alert(`Failed to remove signup: ${error.message}`);
+    }
+  };
+
+  const handleExportWaitlistCsv = () => {
+    if (filteredWaitlist.length === 0) return;
+
+    const escapeCsv = (val) => {
+      const str = String(val ?? '');
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const headers = ['Email', 'Role', 'Signed Up At'];
+    const rows = filteredWaitlist.map(entry => [
+      escapeCsv(entry.email),
+      escapeCsv(entry.role || 'Neighbor / Supporter'),
+      escapeCsv(entry.created_at ? new Date(entry.created_at).toISOString() : '')
+    ]);
+
+    const csvContent = [headers.map(escapeCsv).join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    link.href = url;
+    link.setAttribute('download', `socalstrays-waitlist-${dateStamp}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   if (loading) {
     return <div className="p-8 text-center mt-10 font-bold text-slate-500">Loading SoCalStrays CMS...</div>;
   }
@@ -244,6 +313,7 @@ export default function AdminPortal() {
 
   const currentApps = portalView === 'rescues' ? rescueApps : fosterApps;
   const filteredApps = currentApps.filter(app => app.status === activeTab);
+  const waitlistRoles = ['all', ...Array.from(new Set(waitlist.map(w => w.role).filter(Boolean)))];
 
   return (
     <div className="pb-24 font-sans text-socal-ink max-w-3xl mx-auto min-h-screen bg-socal-sand">
@@ -265,21 +335,22 @@ export default function AdminPortal() {
         </div>
 
         {/* Top-Level CMS Navigation */}
-        <div className="grid grid-cols-4 gap-1.5 bg-white/10 p-1 rounded-xl">
+        <div className="grid grid-cols-5 gap-1 bg-white/10 p-1 rounded-xl">
           {[
             { id: 'applications', label: 'Queues', icon: Building },
             { id: 'ads', label: 'Feed Ads', icon: Megaphone },
             { id: 'reports', label: 'Reports', icon: ShieldAlert },
+            { id: 'waitlist', label: `Waitlist (${waitlist.length})`, icon: Mail },
             { id: 'team', label: 'Admins', icon: Users }
           ].map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => setSection(id)}
-              className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+              className={`py-2 px-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all truncate ${
                 section === id ? 'bg-socal-orange text-white shadow-sm' : 'text-slate-300 hover:text-white'
               }`}
             >
-              <Icon size={14} /> {label}
+              <Icon size={13} className="shrink-0" /> <span className="truncate">{label}</span>
             </button>
           ))}
         </div>
@@ -574,7 +645,96 @@ export default function AdminPortal() {
           </div>
         )}
 
-        {/* ================= SECTION 4: ADMIN TEAM ================= */}
+        {/* ================= SECTION 4: WAITLIST ================= */}
+        {section === 'waitlist' && (
+          <div className="space-y-4">
+            <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-black text-socal-ink text-base">Launch Waitlist ({filteredWaitlist.length})</h2>
+                <p className="text-xs text-slate-500">
+                  Emails captured from the landing page for rollout notifications.
+                </p>
+              </div>
+              <button
+                onClick={handleExportWaitlistCsv}
+                disabled={filteredWaitlist.length === 0}
+                className="bg-socal-ink hover:bg-socal-plum disabled:opacity-40 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-colors shrink-0"
+              >
+                <Download size={14} /> Export CSV
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Search size={15} className="absolute left-3 top-3 text-slate-400" />
+                <input
+                  type="text"
+                  value={waitlistSearch}
+                  onChange={e => setWaitlistSearch(e.target.value)}
+                  placeholder="Search by email..."
+                  className="w-full bg-white border border-socal-sand-border pl-9 pr-3 py-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-orange"
+                />
+              </div>
+              <select
+                value={waitlistRoleFilter}
+                onChange={e => setWaitlistRoleFilter(e.target.value)}
+                aria-label="Filter waitlist by role"
+                className="bg-white border border-socal-sand-border px-3 py-2.5 rounded-xl text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-socal-orange"
+              >
+                {waitlistRoles.map(role => (
+                  <option key={role} value={role}>
+                    {role === 'all' ? 'All Roles' : role}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {filteredWaitlist.length === 0 ? (
+              <div className="bg-white p-8 rounded-2xl text-center border border-socal-sand-border shadow-sm">
+                <Mail size={24} className="mx-auto text-slate-300 mb-2" />
+                <p className="text-slate-500 font-bold text-sm">No waitlist signups match your filter.</p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-socal-sand-border shadow-sm divide-y divide-socal-sand-border">
+                {filteredWaitlist.map(entry => (
+                  <div key={entry.id} className="p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-bold text-sm text-socal-ink truncate">{entry.email}</p>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-socal-orange-light text-socal-orange-dark">
+                          {entry.role || 'Neighbor / Supporter'}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {entry.created_at ? new Date(entry.created_at).toLocaleString() : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => handleCopyEmail(entry)}
+                        title="Copy email"
+                        className="px-2.5 py-1.5 bg-socal-sand hover:bg-socal-sand-border rounded-lg text-xs font-bold text-socal-ink flex items-center gap-1"
+                      >
+                        {copiedId === entry.id ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                        {copiedId === entry.id ? 'Copied' : 'Copy'}
+                      </button>
+                      <button
+                        onClick={() => handleDeleteWaitlistEntry(entry)}
+                        title="Delete signup"
+                        className="p-2 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= SECTION 5: ADMIN TEAM ================= */}
         {section === 'team' && (
           <div className="space-y-4">
             <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
