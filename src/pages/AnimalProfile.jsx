@@ -5,7 +5,7 @@ import {
   ArrowLeft, Edit2, Check, X, AlertTriangle, 
   ShieldAlert, Clock, Mail, 
   ArrowRightLeft, Hand, Archive, Image as ImageIcon, Heart, 
-  FileText, Upload, Settings, Home, ShieldCheck, Activity
+  FileText, Upload, Settings, Home, ShieldCheck, Activity, PlusCircle, Trash2
 } from 'lucide-react';
 import CommentSection from '../components/CommentSection';
 import FollowButton from '../components/FollowButton';
@@ -24,13 +24,15 @@ export default function AnimalProfile() {
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState(null);
   const [isVerifiedRescue, setIsVerifiedRescue] = useState(false);
+  const [userRescueId, setUserRescueId] = useState(null);
 
   // Edit State
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState({});
 
-  // Handler / Transfer State
+  // Handler / Transfer / Delete State
   const [isUpdating, setIsUpdating] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [isTransferring, setIsTransferring] = useState(false);
   const [transferEmail, setTransferEmail] = useState('');
   
@@ -46,6 +48,7 @@ export default function AnimalProfile() {
   // Care Fund Management State (Rescue Only)
   const [isManagingFund, setIsManagingFund] = useState(false);
   const [fundForm, setFundForm] = useState({ amount: '', description: '' });
+  const [existingReceipts, setExistingReceipts] = useState([]);
   const [receiptFiles, setReceiptFiles] = useState([]);
   const [isSubmittingFund, setIsSubmittingFund] = useState(false);
 
@@ -88,6 +91,7 @@ export default function AnimalProfile() {
         amount: animalData.funding_goal || '',
         description: animalData.funding_description || ''
       });
+      setExistingReceipts(animalData.funding_receipt_urls || []);
 
       // Resolve rescue via rescue_partner_id first, then handler_id / team membership
       let resolvedRescue = null;
@@ -132,14 +136,17 @@ export default function AnimalProfile() {
 
     if (currentSession?.user?.id) {
       let verified = false;
+      let currentUserRescueId = null;
+
       const { data: rescueData } = await supabase
         .from('rescue_partners')
-        .select('is_verified')
+        .select('id, is_verified')
         .eq('user_id', currentSession.user.id)
         .maybeSingle();
         
-      if (rescueData?.is_verified) {
-        verified = true;
+      if (rescueData) {
+        currentUserRescueId = rescueData.id;
+        if (rescueData.is_verified) verified = true;
       } else {
         const { data: memberData } = await supabase
           .from('rescue_team_members')
@@ -148,6 +155,7 @@ export default function AnimalProfile() {
           .maybeSingle();
 
         if (memberData?.rescue_id) {
+          currentUserRescueId = memberData.rescue_id;
           const { data: memberRescue } = await supabase
             .from('rescue_partners')
             .select('is_verified')
@@ -156,7 +164,12 @@ export default function AnimalProfile() {
           if (memberRescue?.is_verified) verified = true;
         }
       }
+
       setIsVerifiedRescue(verified);
+      setUserRescueId(currentUserRescueId);
+    } else {
+      setIsVerifiedRescue(false);
+      setUserRescueId(null);
     }
 
     const { data: sightingsData } = await supabase.from('sightings').select('*').eq('animal_id', id).order('created_at', { ascending: false });
@@ -196,9 +209,26 @@ export default function AnimalProfile() {
     }
   };
 
+  const openManageFundModal = () => {
+    setFundForm({
+      amount: animal?.funding_goal || '',
+      description: animal?.funding_description || ''
+    });
+    setExistingReceipts(animal?.funding_receipt_urls || []);
+    setReceiptFiles([]);
+    setIsManagingFund(true);
+  };
+
+  const handleRemoveExistingReceipt = (urlToRemove) => {
+    setExistingReceipts((prev) => prev.filter((url) => url !== urlToRemove));
+  };
+
   const handleSaveFund = async (e) => {
     e.preventDefault();
-    if (!fundForm.amount || !fundForm.description) return alert("Amount and description are required.");
+    const parsedGoal = parseFloat(fundForm.amount);
+    if (!parsedGoal || parsedGoal <= 0 || !fundForm.description.trim()) {
+      return alert("Please enter a valid funding goal greater than $0 and a description.");
+    }
     
     setIsSubmittingFund(true);
     const uploadedUrls = [];
@@ -213,12 +243,11 @@ export default function AnimalProfile() {
       }
     }
 
-    const existingReceipts = animal.funding_receipt_urls || [];
     const allReceipts = [...existingReceipts, ...uploadedUrls];
 
     const updatePayload = {
-      funding_goal: parseFloat(fundForm.amount),
-      funding_description: fundForm.description,
+      funding_goal: parsedGoal,
+      funding_description: fundForm.description.trim(),
       funding_receipt_urls: allReceipts
     };
 
@@ -228,7 +257,9 @@ export default function AnimalProfile() {
       setAnimal({ ...animal, ...updatePayload });
       setIsManagingFund(false);
       setReceiptFiles([]);
-    } else alert("Failed to save fund details.");
+    } else {
+      alert("Failed to save fund details.");
+    }
     setIsSubmittingFund(false);
   };
 
@@ -242,12 +273,54 @@ export default function AnimalProfile() {
   };
 
   const handleArchive = async () => {
-    const confirm = window.confirm(animal.is_archived ? "Unarchive this post?" : "Archive this post? It will no longer appear on the main feed.");
-    if (!confirm) return;
+    const confirmed = window.confirm(
+      animal.is_archived
+        ? "Unarchive this animal? It will appear on the main feed again."
+        : "Archive this animal? It will be hidden from the main feed, while preserving its history and records."
+    );
+    if (!confirmed) return;
     setIsUpdating(true);
     const { error } = await supabase.from('animals').update({ is_archived: !animal.is_archived }).eq('id', id);
-    if (!error) setAnimal({ ...animal, is_archived: !animal.is_archived });
+    if (!error) {
+      setAnimal({ ...animal, is_archived: !animal.is_archived });
+    } else {
+      alert("Failed to update archive status.");
+    }
     setIsUpdating(false);
+  };
+
+  const handleDelete = async () => {
+    if (!session) return;
+    setIsDeleting(true);
+
+    // Guardrail: never hard-delete an animal that has donation records
+    const { count: donationCount } = await supabase
+      .from('donations')
+      .select('id', { count: 'exact', head: true })
+      .eq('animal_id', id);
+
+    if ((donationCount && donationCount > 0) || Number(animal?.funds_raised || 0) > 0) {
+      setIsDeleting(false);
+      return alert(
+        "This animal has donation history and cannot be permanently deleted. Please use Archive instead so financial and donor records remain intact."
+      );
+    }
+
+    const confirmed = window.confirm(
+      `Permanently delete ${animal.name || 'this animal'}? This cannot be undone and will remove its sightings and comments.`
+    );
+    if (!confirmed) {
+      setIsDeleting(false);
+      return;
+    }
+
+    const { error } = await supabase.from('animals').delete().eq('id', id);
+    if (error) {
+      alert(`Could not delete animal: ${error.message}`);
+      setIsDeleting(false);
+    } else {
+      navigate('/');
+    }
   };
 
   const handleStatusChange = async (e) => {
@@ -295,6 +368,11 @@ export default function AnimalProfile() {
 
   const displayName = animal.name || 'Unidentified Animal';
   const isCurrentHandler = session?.user?.id === animal.handler_id;
+  const isAnimalsRescueMember = Boolean(
+    isVerifiedRescue && rescue?.id && userRescueId && rescue.id === userRescueId
+  );
+  const canManageCareFund = (isCurrentHandler && isVerifiedRescue) || isAnimalsRescueMember;
+  const canManageAnimal = isCurrentHandler || isAnimalsRescueMember;
   const isUrgent = animal.record_type === 'Shelter Urgent';
   
   const originalSighting = sightings.length > 0 ? sightings[sightings.length - 1] : null;
@@ -335,7 +413,9 @@ export default function AnimalProfile() {
           <button onClick={() => setIsEditing(true)} className="p-2 text-socal-orange-dark hover:bg-socal-orange-light rounded-full transition-colors font-bold text-sm flex items-center gap-1"><Edit2 size={16} /> Edit</button>
         ) : (
           <div className="flex gap-1">
-            <button onClick={handleArchive} className="p-2 text-rose-500 hover:bg-rose-50 rounded-full transition-colors"><Archive size={20} /></button>
+            {canManageAnimal && (
+              <button onClick={handleArchive} title={animal.is_archived ? 'Unarchive' : 'Archive'} className="p-2 text-amber-600 hover:bg-amber-50 rounded-full transition-colors"><Archive size={20} /></button>
+            )}
             <button onClick={() => { setIsEditing(false); setEditForm(animal); }} className="p-2 text-slate-500 hover:bg-socal-sand rounded-full transition-colors"><X size={20} /></button>
             <button onClick={handleSave} className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-full transition-colors"><Check size={20} /></button>
           </div>
@@ -356,7 +436,26 @@ export default function AnimalProfile() {
       )}
 
       <div className="p-4 space-y-4 max-w-md mx-auto">
-        {isCurrentHandler && isVerifiedRescue && (
+        {animal.is_archived && (
+          <div className="bg-amber-50 border border-amber-300 p-3 rounded-xl flex items-center justify-between gap-2 text-amber-900 text-sm shadow-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <Archive size={18} className="text-amber-600 shrink-0" />
+              <span className="font-medium">This post is <strong>archived</strong> and hidden from the public feed.</span>
+            </div>
+            {canManageAnimal && (
+              <button
+                type="button"
+                onClick={handleArchive}
+                disabled={isUpdating}
+                className="text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg shrink-0 transition-colors"
+              >
+                Unarchive
+              </button>
+            )}
+          </div>
+        )}
+
+        {canManageCareFund && (
           <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl flex items-center gap-2 text-emerald-800 text-sm shadow-sm">
             <ShieldAlert size={18} className="text-emerald-600 shrink-0" />
             <span>You are managing this post as a <strong>Verified Rescue Partner</strong>.</span>
@@ -434,54 +533,82 @@ export default function AnimalProfile() {
         )}
 
         {/* --- CARE FUND PUBLIC DISPLAY & DONATION PANEL --- */}
-        {(fundingGoal > 0 || fundsRaised > 0 || rescue?.is_verified || (isCurrentHandler && isVerifiedRescue)) && (
+        {(fundingGoal > 0 || fundsRaised > 0 || rescue?.is_verified || canManageCareFund) && (
           <div className="bg-white rounded-xl shadow-sm border border-emerald-200/80 p-4">
-            {(fundingGoal > 0 || fundsRaised > 0) && (
-              <>
-                <div className="flex justify-between items-end mb-2">
-                  <div>
-                    <h3 className="font-black text-socal-ink tracking-tight flex items-center gap-1.5">
-                      <Heart size={16} className="text-emerald-500 fill-emerald-500" /> Care Fund
-                    </h3>
-                    <p className="text-xs font-medium text-slate-500 mt-1">
-                      <span className="text-emerald-700 font-bold">${fundsRaised.toFixed(2)}</span>{' '}
-                      {fundingGoal > 0 ? `raised of $${fundingGoal}` : 'raised so far'}
-                    </p>
-                  </div>
-                  {fundingGoal > 0 && (
-                    <span className="text-sm font-black text-emerald-600">{percentFunded}%</span>
-                  )}
-                </div>
+            <div className="flex justify-between items-start gap-2 mb-3">
+              <div>
+                <h3 className="font-black text-socal-ink tracking-tight flex items-center gap-1.5">
+                  <Heart size={16} className="text-emerald-500 fill-emerald-500" /> Care Fund
+                </h3>
+                {(fundingGoal > 0 || fundsRaised > 0) && (
+                  <p className="text-xs font-medium text-slate-500 mt-1">
+                    <span className="text-emerald-700 font-bold">${fundsRaised.toFixed(2)}</span>{' '}
+                    {fundingGoal > 0 ? `raised of $${fundingGoal.toLocaleString()}` : 'raised so far'}
+                  </p>
+                )}
+              </div>
 
+              <div className="flex items-center gap-2 shrink-0">
                 {fundingGoal > 0 && (
-                  <div className="w-full bg-socal-sand rounded-full h-3 mb-4 overflow-hidden border border-socal-sand-border">
-                    <div className="bg-emerald-500 h-3 rounded-full transition-all" style={{ width: `${percentFunded}%` }}></div>
-                  </div>
+                  <span className="text-sm font-black text-emerald-600">{percentFunded}%</span>
                 )}
+                {canManageCareFund && (
+                  <button
+                    type="button"
+                    onClick={openManageFundModal}
+                    className={`text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors ${
+                      fundingGoal > 0
+                        ? 'bg-socal-sand text-socal-ink border border-socal-sand-border hover:bg-socal-sand-border/60'
+                        : 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm'
+                    }`}
+                  >
+                    {fundingGoal > 0 ? (
+                      <>
+                        <Edit2 size={13} /> Edit Care Fund
+                      </>
+                    ) : (
+                      <>
+                        <PlusCircle size={13} /> Set Up Care Fund
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
 
-                {animal.funding_description && (
-                  <div className="bg-socal-sand/70 p-3 rounded-lg border border-socal-sand-border mb-4">
-                    <p className="text-sm text-socal-ink whitespace-pre-wrap">{animal.funding_description}</p>
-                  </div>
-                )}
+            {canManageCareFund && fundingGoal === 0 && (
+              <div className="bg-emerald-50/70 border border-emerald-200/70 rounded-xl p-3 mb-4 text-xs text-emerald-900">
+                Set a funding goal, explain what the funds cover, and attach vet estimates or receipts to build donor trust.
+              </div>
+            )}
 
-                {animal.funding_receipt_urls?.length > 0 && (
-                  <div className="mb-4">
-                    <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1"><FileText size={14} /> Documents</p>
-                    <div className="flex gap-2 overflow-x-auto pb-2">
-                      {animal.funding_receipt_urls.map((url, i) => (
-                        <a key={i} href={url} target="_blank" rel="noreferrer" className="shrink-0 border border-socal-sand-border rounded-lg hover:border-emerald-500 overflow-hidden">
-                          <img src={url} className="h-20 w-20 object-cover" alt="Receipt" />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </>
+            {fundingGoal > 0 && (
+              <div className="w-full bg-socal-sand rounded-full h-3 mb-4 overflow-hidden border border-socal-sand-border">
+                <div className="bg-emerald-500 h-3 rounded-full transition-all" style={{ width: `${percentFunded}%` }}></div>
+              </div>
+            )}
+
+            {animal.funding_description && (
+              <div className="bg-socal-sand/70 p-3 rounded-lg border border-socal-sand-border mb-4">
+                <p className="text-sm text-socal-ink whitespace-pre-wrap">{animal.funding_description}</p>
+              </div>
+            )}
+
+            {animal.funding_receipt_urls?.length > 0 && (
+              <div className="mb-4">
+                <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1"><FileText size={14} /> Supporting Documents</p>
+                <div className="flex gap-2 overflow-x-auto pb-2">
+                  {animal.funding_receipt_urls.map((url, i) => (
+                    <a key={i} href={url} target="_blank" rel="noreferrer" className="shrink-0 border border-socal-sand-border rounded-lg hover:border-emerald-500 overflow-hidden">
+                      <img src={url} className="h-20 w-20 object-cover" alt={`Receipt ${i + 1}`} />
+                    </a>
+                  ))}
+                </div>
+              </div>
             )}
 
             {rescue?.is_verified && (
-              <div className="mt-4">
+              <div className={fundingGoal > 0 || fundsRaised > 0 || canManageCareFund ? 'mt-4' : ''}>
                 <DonationPanel
                   donationType="animal"
                   animal={animal}
@@ -491,12 +618,6 @@ export default function AnimalProfile() {
                   onSuccess={scheduleFundsRefresh}
                 />
               </div>
-            )}
-
-            {isCurrentHandler && isVerifiedRescue && (
-              <button onClick={() => setIsManagingFund(true)} className="w-full mt-4 bg-socal-sand text-socal-ink font-bold py-2.5 rounded-xl border border-socal-sand-border flex items-center justify-center gap-2 text-sm hover:bg-socal-sand-border/60 transition-colors">
-                <Edit2 size={16} /> Manage Care Fund Ask
-              </button>
             )}
           </div>
         )}
@@ -528,11 +649,11 @@ export default function AnimalProfile() {
           </div>
         )}
 
-        {/* --- HANDLER CONTROLS --- */}
-        {isCurrentHandler && (
+        {/* --- HANDLER CONTROLS (PLACEMENT + ARCHIVE / DELETE) --- */}
+        {canManageAnimal && (
           <div className="bg-socal-ink rounded-2xl p-5 shadow-sm text-white mt-6">
             <h3 className="font-bold flex items-center gap-2 border-b border-white/15 pb-3 mb-4 text-sm">
-              <Settings size={16} className="text-socal-orange" /> Placement Controls
+              <Settings size={16} className="text-socal-orange" /> Placement & Record Controls
             </h3>
             <div className="space-y-4">
               <label className="flex items-center justify-between cursor-pointer">
@@ -555,6 +676,27 @@ export default function AnimalProfile() {
                   <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-transform ${animal.available_for_adoption ? 'translate-x-7' : 'translate-x-1'}`}></div>
                 </div>
               </label>
+
+              <div className="border-t border-white/15 pt-4 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleArchive}
+                  disabled={isUpdating || isDeleting}
+                  className="bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <Archive size={14} className="text-amber-300" />
+                  {animal.is_archived ? 'Unarchive' : 'Archive'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={isUpdating || isDeleting}
+                  className="bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/30 text-rose-200 font-bold py-2.5 px-3 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  <Trash2 size={14} className="text-rose-300" />
+                  {isDeleting ? 'Deleting...' : 'Delete'}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -644,27 +786,74 @@ export default function AnimalProfile() {
         <div className="fixed inset-0 bg-socal-ink/60 backdrop-blur-sm z-50 flex justify-center items-end max-w-md mx-auto">
           <div className="bg-white w-full rounded-t-2xl p-5 shadow-2xl h-[85vh] overflow-y-auto">
             <div className="flex justify-between items-center mb-6">
-              <h2 className="text-xl font-black text-socal-ink flex items-center gap-2"><Edit2 className="text-emerald-600" /> Manage Care Fund</h2>
+              <h2 className="text-xl font-black text-socal-ink flex items-center gap-2">
+                <Heart className="text-emerald-600 fill-emerald-600" size={20} />
+                {fundingGoal > 0 ? 'Manage Care Fund' : 'Set Up Care Fund'}
+              </h2>
               <button onClick={() => {setIsManagingFund(false); setReceiptFiles([]);}} className="bg-socal-sand p-2 rounded-full hover:bg-socal-sand-border"><X size={20} /></button>
             </div>
             <form onSubmit={handleSaveFund} className="space-y-5">
               <div>
                 <label className="block text-sm font-bold text-socal-ink mb-1.5">Funding Goal ($)</label>
-                <div className="relative"><span className="absolute left-3 top-3 text-slate-400 font-bold">$</span><input type="number" required value={fundForm.amount} onChange={(e) => setFundForm({...fundForm, amount: e.target.value})} className="w-full border border-socal-sand-border bg-socal-sand/40 p-3 pl-8 rounded-lg outline-none focus:ring-2 focus:ring-socal-orange" /></div>
+                <div className="relative">
+                  <span className="absolute left-3 top-3 text-slate-400 font-bold">$</span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    required
+                    placeholder="e.g. 500"
+                    value={fundForm.amount}
+                    onChange={(e) => setFundForm({...fundForm, amount: e.target.value})}
+                    className="w-full border border-socal-sand-border bg-socal-sand/40 p-3 pl-8 rounded-lg outline-none focus:ring-2 focus:ring-socal-orange font-bold"
+                  />
+                </div>
               </div>
               <div>
-                <label className="block text-sm font-bold text-socal-ink mb-1.5">Description</label>
-                <textarea required value={fundForm.description} onChange={(e) => setFundForm({...fundForm, description: e.target.value})} className="w-full border border-socal-sand-border bg-socal-sand/40 p-3 rounded-lg h-32 outline-none resize-none focus:ring-2 focus:ring-socal-orange"></textarea>
+                <label className="block text-sm font-bold text-socal-ink mb-1.5">What will these funds cover?</label>
+                <textarea
+                  required
+                  placeholder="Share vet estimates, surgery details, medications, or boarding needs so donors know where every dollar goes..."
+                  value={fundForm.description}
+                  onChange={(e) => setFundForm({...fundForm, description: e.target.value})}
+                  className="w-full border border-socal-sand-border bg-socal-sand/40 p-3 rounded-lg h-32 outline-none resize-none focus:ring-2 focus:ring-socal-orange text-sm"
+                ></textarea>
               </div>
+
+              {existingReceipts.length > 0 && (
+                <div>
+                  <label className="block text-sm font-bold text-socal-ink mb-2">Current Documents</label>
+                  <div className="flex gap-2 overflow-x-auto pb-2">
+                    {existingReceipts.map((url, i) => (
+                      <div key={url} className="relative shrink-0">
+                        <img src={url} alt={`Receipt ${i + 1}`} className="h-20 w-20 object-cover rounded-lg border border-socal-sand-border" />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveExistingReceipt(url)}
+                          title="Remove document"
+                          className="absolute -top-1.5 -right-1.5 bg-rose-600 text-white rounded-full p-1 shadow-sm hover:bg-rose-700"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div>
-                <label className="block text-sm font-bold text-socal-ink mb-1.5">Attach Receipts</label>
-                <label className="border-2 border-dashed border-emerald-300 bg-emerald-50 rounded-xl p-6 flex flex-col items-center cursor-pointer text-emerald-700">
+                <label className="block text-sm font-bold text-socal-ink mb-1.5">Attach Receipts or Vet Estimates</label>
+                <label className="border-2 border-dashed border-emerald-300 bg-emerald-50 hover:bg-emerald-100/70 transition-colors rounded-xl p-6 flex flex-col items-center gap-1.5 cursor-pointer text-emerald-700">
                   <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => setReceiptFiles(Array.from(e.target.files))} />
                   <Upload size={24} />
-                  <span className="text-sm font-bold">{receiptFiles.length > 0 ? `${receiptFiles.length} file(s) selected` : "Upload photos"}</span>
+                  <span className="text-sm font-bold text-center">
+                    {receiptFiles.length > 0 ? `${receiptFiles.length} new file(s) selected` : "Upload photos of estimates or invoices"}
+                  </span>
                 </label>
               </div>
-              <button type="submit" disabled={isSubmittingFund} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 rounded-xl transition-colors">{isSubmittingFund ? 'Saving...' : 'Update'}</button>
+              <button type="submit" disabled={isSubmittingFund} className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold py-3.5 rounded-xl transition-colors">
+                {isSubmittingFund ? 'Saving...' : fundingGoal > 0 ? 'Save Care Fund Changes' : 'Publish Care Fund'}
+              </button>
             </form>
           </div>
         </div>

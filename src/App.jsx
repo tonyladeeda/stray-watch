@@ -18,6 +18,7 @@ import RescueDashboard from './pages/RescueDashboard';
 import FosterApplication from './pages/FosterApplication';
 import MasterProfileWizard from './pages/MasterProfileWizard';
 import RescueProfile from './pages/RescueProfile';
+import LandingPage from './pages/LandingPage';
 
 export default function App() {
   const navigate = useNavigate();
@@ -68,6 +69,11 @@ export default function App() {
     return () => subscription.unsubscribe();
   }, [pendingReportType]);
 
+  const host = window.location.hostname;
+  if (host === 'socalstrays.com' || host === 'www.socalstrays.com') {
+    return <LandingPage />;
+  }
+
   const openReportModal = (type) => {
     setIsMenuOpen(false);
 
@@ -98,6 +104,15 @@ export default function App() {
       </div>
     );
   }
+  // Dedicated Admin CMS subdomain (manage.socalstrays.com)
+  const isManageSubdomain = window.location.hostname.startsWith('manage.');
+  if (isManageSubdomain) {
+    return (
+      <div className="min-h-screen bg-socal-sand">
+        <AdminPortal />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-md mx-auto bg-socal-sand min-h-screen relative font-sans text-socal-ink shadow-2xl flex flex-col">
@@ -122,6 +137,8 @@ export default function App() {
           <Route path="/rescue-dashboard" element={<RescueDashboard />} />
           <Route path="/foster-application" element={<FosterApplication />} />
           <Route path="/foster-profile-setup" element={<MasterProfileWizard />} />
+          <Route path="/manage" element={<AdminPortal />} />
+          <Route path="/admin" element={<AdminPortal />} />
         </Routes>
       </main>
 

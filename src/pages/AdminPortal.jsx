@@ -1,50 +1,108 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
-import { 
-  ShieldCheck, Building, Heart, FileText, 
-  Users, Check, X, AlertTriangle, Home
+import {
+  ShieldCheck, Building, Heart, Users, Check, X, AlertTriangle,
+  Home, Megaphone, Plus, Trash2, Eye, EyeOff, ShieldAlert, LogOut, UserPlus
 } from 'lucide-react';
 
 export default function AdminPortal() {
+  const [session, setSession] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
-  
-  // View State
-  const [portalView, setPortalView] = useState('fosters'); // 'rescues' or 'fosters'
-  const [activeTab, setActiveTab] = useState('pending'); // 'pending', 'approved', 'rejected'
-  
-  // Data State
+
+  // Main CMS Section: 'applications' | 'ads' | 'reports' | 'team'
+  const [section, setSection] = useState('applications');
+
+  // Applications sub-state
+  const [portalView, setPortalView] = useState('fosters');
+  const [activeTab, setActiveTab] = useState('pending');
   const [rescueApps, setRescueApps] = useState([]);
   const [fosterApps, setFosterApps] = useState([]);
+
+  // Feed Ads state
+  const [ads, setAds] = useState([]);
+  const [showAdForm, setShowAdForm] = useState(false);
+  const [adForm, setAdForm] = useState({
+    title: '',
+    body: '',
+    cta_text: 'Learn More',
+    cta_url: '/directory',
+    ad_type: 'mission',
+    sponsor_name: '',
+    image_url: ''
+  });
+
+  // Abuse Reports state
+  const [abuseReports, setAbuseReports] = useState([]);
+
+  // Admin Team state
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [newAdminEmail, setNewAdminEmail] = useState('');
 
   useEffect(() => {
     checkAdminAccess();
   }, []);
 
   const checkAdminAccess = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user?.email === 'asdempsey@gmail.com') {
+    setLoading(true);
+    const { data: { session: currentSession } } = await supabase.auth.getSession();
+    setSession(currentSession);
+
+    if (!currentSession?.user?.email) {
+      setIsAdmin(false);
+      setLoading(false);
+      return;
+    }
+
+    const email = currentSession.user.email.toLowerCase();
+    const { data: adminRow } = await supabase
+      .from('admin_users')
+      .select('id')
+      .ilike('email', email)
+      .maybeSingle();
+
+    if (adminRow || email === 'asdempsey@gmail.com') {
       setIsAdmin(true);
-      fetchApplications();
+      await fetchAllCmsData();
     } else {
+      setIsAdmin(false);
       setLoading(false);
     }
   };
 
-  const fetchApplications = async () => {
+  const fetchAllCmsData = async () => {
     setLoading(true);
-    
-    const [rescues, fosters] = await Promise.all([
+    const [rescues, fosters, feedAds, reports, admins] = await Promise.all([
       supabase.from('rescue_partners').select('*').order('created_at', { ascending: false }),
-      supabase.from('foster_applications').select('*').order('created_at', { ascending: false })
+      supabase.from('foster_applications').select('*').order('created_at', { ascending: false }),
+      supabase.from('feed_ads').select('*').order('created_at', { ascending: false }),
+      supabase.from('abuse_reports').select('*, animals(name, status)').order('created_at', { ascending: false }),
+      supabase.from('admin_users').select('*').order('created_at', { ascending: true })
     ]);
 
     if (rescues.data) setRescueApps(rescues.data);
     if (fosters.data) setFosterApps(fosters.data);
-    
+    if (feedAds.data) setAds(feedAds.data);
+    if (reports.data) setAbuseReports(reports.data);
+    if (admins.data) setAdminUsers(admins.data);
+
     setLoading(false);
   };
 
+  const handleGoogleSignIn = async () => {
+    await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.href }
+    });
+  };
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    setSession(null);
+    setIsAdmin(false);
+  };
+
+  // --- APPLICATIONS ---
   const handleRescueUpdate = async (id, newStatus) => {
     const { error } = await supabase
       .from('rescue_partners')
@@ -52,18 +110,16 @@ export default function AdminPortal() {
       .eq('id', id);
 
     if (!error) {
-      setRescueApps(rescueApps.map(app => app.id === id ? { ...app, status: newStatus } : app));
+      setRescueApps(rescueApps.map(app => app.id === id ? { ...app, status: newStatus, is_verified: newStatus === 'approved' } : app));
     }
   };
 
   const handleFosterUpdate = async (id, userId, newStatus) => {
-    // 1. Update the application ledger
     const { error: appError } = await supabase
       .from('foster_applications')
       .update({ status: newStatus })
       .eq('id', id);
 
-    // 2. Publish or hide the directory profile
     const { error: dirError } = await supabase
       .from('directory_profiles')
       .update({ is_approved: newStatus === 'approved' })
@@ -72,18 +128,116 @@ export default function AdminPortal() {
     if (!appError && !dirError) {
       setFosterApps(fosterApps.map(app => app.id === id ? { ...app, status: newStatus } : app));
     } else {
-      alert("Failed to update status.");
+      alert('Failed to update status.');
     }
   };
 
-  if (loading) return <div className="p-4 text-center mt-10 font-bold text-slate-500">Loading portal...</div>;
+  // --- FEED ADS ---
+  const handleCreateAd = async (e) => {
+    e.preventDefault();
+    const { data, error } = await supabase
+      .from('feed_ads')
+      .insert([{
+        title: adForm.title.trim(),
+        body: adForm.body.trim(),
+        cta_text: adForm.cta_text.trim() || 'Learn More',
+        cta_url: adForm.cta_url.trim() || '/',
+        ad_type: adForm.ad_type,
+        sponsor_name: adForm.ad_type === 'sponsored' ? adForm.sponsor_name.trim() : null,
+        image_url: adForm.image_url.trim() || null,
+        is_active: true
+      }])
+      .select()
+      .single();
+
+    if (!error && data) {
+      setAds([data, ...ads]);
+      setAdForm({ title: '', body: '', cta_text: 'Learn More', cta_url: '/directory', ad_type: 'mission', sponsor_name: '', image_url: '' });
+      setShowAdForm(false);
+    } else {
+      alert(`Error creating ad: ${error?.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleToggleAd = async (ad) => {
+    const { error } = await supabase
+      .from('feed_ads')
+      .update({ is_active: !ad.is_active })
+      .eq('id', ad.id);
+    if (!error) {
+      setAds(ads.map(item => item.id === ad.id ? { ...item, is_active: !ad.is_active } : item));
+    }
+  };
+
+  const handleDeleteAd = async (id) => {
+    if (!window.confirm('Delete this feed placement?')) return;
+    const { error } = await supabase.from('feed_ads').delete().eq('id', id);
+    if (!error) setAds(ads.filter(item => item.id !== id));
+  };
+
+  // --- ADMIN TEAM ---
+  const handleAddAdmin = async (e) => {
+    e.preventDefault();
+    const cleanEmail = newAdminEmail.trim().toLowerCase();
+    if (!cleanEmail) return;
+    const { data, error } = await supabase
+      .from('admin_users')
+      .insert([{ email: cleanEmail, role: 'partner', added_by: session?.user?.email }])
+      .select()
+      .single();
+
+    if (!error && data) {
+      setAdminUsers([...adminUsers, data]);
+      setNewAdminEmail('');
+    } else {
+      alert(`Could not add admin: ${error?.message || 'Email may already exist.'}`);
+    }
+  };
+
+  const handleRemoveAdmin = async (adminRow) => {
+    if (adminRow.email.toLowerCase() === 'asdempsey@gmail.com') {
+      return alert('Owner account cannot be removed.');
+    }
+    if (!window.confirm(`Revoke admin access for ${adminRow.email}?`)) return;
+    const { error } = await supabase.from('admin_users').delete().eq('id', adminRow.id);
+    if (!error) setAdminUsers(adminUsers.filter(a => a.id !== adminRow.id));
+  };
+
+  if (loading) {
+    return <div className="p-8 text-center mt-10 font-bold text-slate-500">Loading SoCalStrays CMS...</div>;
+  }
+
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-socal-sand flex items-center justify-center p-6">
+        <div className="bg-white max-w-sm w-full rounded-2xl border border-socal-sand-border p-8 text-center shadow-lg">
+          <div className="w-12 h-12 rounded-2xl bg-socal-ink text-socal-orange flex items-center justify-center mx-auto mb-4">
+            <ShieldCheck size={26} />
+          </div>
+          <h1 className="text-xl font-black text-socal-ink mb-2">SoCalStrays Admin</h1>
+          <p className="text-xs text-slate-500 mb-6">Authorized administrators only. Sign in with your approved account.</p>
+          <button
+            onClick={handleGoogleSignIn}
+            className="w-full bg-socal-ink hover:bg-socal-plum text-white font-bold py-3 rounded-xl text-sm transition-colors"
+          >
+            Sign in with Google
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!isAdmin) {
     return (
-      <div className="p-8 text-center mt-10">
+      <div className="p-8 text-center mt-10 max-w-sm mx-auto bg-white rounded-2xl border border-socal-sand-border shadow-sm">
         <AlertTriangle size={32} className="mx-auto text-rose-500 mb-3" />
-        <h2 className="text-xl font-bold text-slate-800 mb-2">Access Restricted</h2>
-        <p className="text-slate-600 text-sm">You do not have administrator privileges.</p>
+        <h2 className="text-xl font-bold text-socal-ink mb-2">Access Restricted</h2>
+        <p className="text-slate-600 text-sm mb-5">
+          <strong>{session.user.email}</strong> does not have administrator privileges.
+        </p>
+        <button onClick={handleSignOut} className="text-xs font-bold text-rose-600 hover:underline">
+          Sign out
+        </button>
       </div>
     );
   }
@@ -92,121 +246,374 @@ export default function AdminPortal() {
   const filteredApps = currentApps.filter(app => app.status === activeTab);
 
   return (
-    <div className="pb-24 font-sans text-slate-900 max-w-2xl mx-auto">
-      
-      {/* Admin Header */}
-      <div className="bg-slate-900 p-5 sticky top-0 z-10 shadow-md">
-        <h1 className="text-xl font-black text-white tracking-tight flex items-center gap-2">
-          <ShieldCheck className="text-emerald-400" /> Stray Guard Admin
-        </h1>
-        
-        {/* Main View Toggle */}
-        <div className="flex gap-2 mt-4 mb-3">
-          <button onClick={() => setPortalView('fosters')} className={`flex-1 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-colors ${portalView === 'fosters' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
-            <Heart size={16} /> Foster Queues
-          </button>
-          <button onClick={() => setPortalView('rescues')} className={`flex-1 py-2 rounded-lg text-sm font-bold flex items-center justify-center gap-2 transition-colors ${portalView === 'rescues' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}>
-            <Building size={16} /> Rescue Queues
+    <div className="pb-24 font-sans text-socal-ink max-w-3xl mx-auto min-h-screen bg-socal-sand">
+      {/* CMS Header */}
+      <div className="bg-socal-ink p-5 sticky top-0 z-20 shadow-md text-white">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div>
+            <h1 className="text-lg font-black tracking-tight flex items-center gap-2">
+              <ShieldCheck className="text-socal-orange" size={22} /> SoCalStrays CMS
+            </h1>
+            <p className="text-[11px] text-slate-300 mt-0.5">{session.user.email}</p>
+          </div>
+          <button
+            onClick={handleSignOut}
+            className="text-xs font-bold bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors"
+          >
+            <LogOut size={14} /> Sign Out
           </button>
         </div>
 
-        {/* Status Tabs */}
-        <div className="flex bg-slate-800 rounded-lg p-1 gap-1">
-          {['pending', 'approved', 'rejected'].map(status => (
-            <button 
-              key={status} onClick={() => setActiveTab(status)}
-              className={`flex-1 py-1.5 text-xs font-bold rounded-md capitalize transition-all ${activeTab === status ? 'bg-white shadow-sm text-slate-900' : 'text-slate-400 hover:text-white'}`}
+        {/* Top-Level CMS Navigation */}
+        <div className="grid grid-cols-4 gap-1.5 bg-white/10 p-1 rounded-xl">
+          {[
+            { id: 'applications', label: 'Queues', icon: Building },
+            { id: 'ads', label: 'Feed Ads', icon: Megaphone },
+            { id: 'reports', label: 'Reports', icon: ShieldAlert },
+            { id: 'team', label: 'Admins', icon: Users }
+          ].map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => setSection(id)}
+              className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                section === id ? 'bg-socal-orange text-white shadow-sm' : 'text-slate-300 hover:text-white'
+              }`}
             >
-              {status} ({currentApps.filter(a => a.status === status).length})
+              <Icon size={14} /> {label}
             </button>
           ))}
         </div>
       </div>
 
       <main className="p-4 space-y-4">
-        {filteredApps.length === 0 ? (
-          <div className="bg-white p-8 rounded-xl text-center border border-slate-200 shadow-sm mt-4">
-            <p className="text-slate-500 font-bold text-sm">No {activeTab} {portalView} found.</p>
-          </div>
-        ) : (
-          filteredApps.map((app) => (
-            <div key={app.id} className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-              
-              <div className="p-4 border-b border-slate-100 bg-slate-50 flex justify-between items-start">
+        {/* ================= SECTION 1: APPLICATIONS ================= */}
+        {section === 'applications' && (
+          <>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setPortalView('fosters')}
+                className={`flex-1 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                  portalView === 'fosters' ? 'bg-socal-plum text-white shadow-sm' : 'bg-white border border-socal-sand-border text-slate-600'
+                }`}
+              >
+                <Heart size={16} /> Foster Queues
+              </button>
+              <button
+                onClick={() => setPortalView('rescues')}
+                className={`flex-1 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                  portalView === 'rescues' ? 'bg-socal-plum text-white shadow-sm' : 'bg-white border border-socal-sand-border text-slate-600'
+                }`}
+              >
+                <Building size={16} /> Rescue Queues
+              </button>
+            </div>
+
+            <div className="flex bg-white border border-socal-sand-border rounded-xl p-1 gap-1">
+              {['pending', 'approved', 'rejected'].map(status => (
+                <button
+                  key={status}
+                  onClick={() => setActiveTab(status)}
+                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg capitalize transition-all ${
+                    activeTab === status ? 'bg-socal-ink text-white shadow-sm' : 'text-slate-500 hover:text-socal-ink'
+                  }`}
+                >
+                  {status} ({currentApps.filter(a => a.status === status).length})
+                </button>
+              ))}
+            </div>
+
+            {filteredApps.length === 0 ? (
+              <div className="bg-white p-8 rounded-xl text-center border border-socal-sand-border shadow-sm">
+                <p className="text-slate-500 font-bold text-sm">No {activeTab} {portalView} found.</p>
+              </div>
+            ) : (
+              filteredApps.map((app) => (
+                <div key={app.id} className="bg-white rounded-xl border border-socal-sand-border shadow-sm overflow-hidden">
+                  <div className="p-4 border-b border-socal-sand-border bg-socal-sand/40 flex justify-between items-start">
+                    <div>
+                      <h2 className="text-base font-black text-socal-ink flex items-center gap-2">
+                        {portalView === 'rescues' ? <Building size={16} className="text-socal-plum" /> : <Heart size={16} className="text-socal-orange" />}
+                        {app.name || app.full_name}
+                      </h2>
+                      <p className="text-xs font-medium text-slate-500 mt-0.5">
+                        Applied: {new Date(app.created_at).toLocaleDateString()}
+                      </p>
+                    </div>
+                    <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider ${
+                      app.status === 'pending' ? 'bg-amber-100 text-amber-800' :
+                      app.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                    }`}>
+                      {app.status}
+                    </span>
+                  </div>
+
+                  <div className="p-4 space-y-3">
+                    {portalView === 'rescues' ? (
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">EIN</span>
+                          <p className="text-sm font-mono bg-socal-sand px-2 py-1 rounded inline-block">{app.ein || 'None'}</p>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">References</span>
+                          <p className="text-sm text-slate-700">{app.reference_info || 'None provided'}</p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-2 gap-4 border-b border-socal-sand-border/60 pb-3">
+                          <div>
+                            <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1 flex items-center gap-1"><Home size={12} /> Environment</span>
+                            <p className="text-sm text-slate-700">{app.dwelling_type} ({app.rent_or_own})</p>
+                            {app.rent_or_own === 'Rent' && (
+                              <p className={`text-xs font-bold mt-1 ${app.landlord_permission ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                {app.landlord_permission ? 'Landlord Approved' : 'No Landlord Proof'}
+                              </p>
+                            )}
+                          </div>
+                          <div>
+                            <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Yard Security</span>
+                            <p className="text-sm text-slate-700">{app.fenced_yard ? `Fenced: ${app.fence_details}` : 'No Fence'}</p>
+                          </div>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Experience & Pets</span>
+                          <p className="text-sm text-slate-700 bg-socal-sand/50 p-2 rounded border border-socal-sand-border">{app.current_pets || 'No current pets listed.'}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {activeTab === 'pending' && (
+                    <div className="p-3 bg-socal-sand/40 border-t border-socal-sand-border flex gap-2">
+                      <button
+                        onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'approved') : handleFosterUpdate(app.id, app.user_id, 'approved')}
+                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-lg text-sm flex items-center justify-center gap-1.5"
+                      >
+                        <Check size={16} /> Approve
+                      </button>
+                      <button
+                        onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'rejected') : handleFosterUpdate(app.id, app.user_id, 'rejected')}
+                        className="flex-1 bg-white hover:bg-rose-50 border border-socal-sand-border text-rose-600 font-bold py-2 rounded-lg text-sm flex items-center justify-center gap-1.5"
+                      >
+                        <X size={16} /> Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </>
+        )}
+
+        {/* ================= SECTION 2: FEED ADS & CTAS ================= */}
+        {section === 'ads' && (
+          <div className="space-y-4">
+            <div className="flex justify-between items-center">
+              <div>
+                <h2 className="font-black text-socal-ink text-base">Feed Placements & Sponsored Ads</h2>
+                <p className="text-xs text-slate-500">Rotated organically into the feed every 5 posts.</p>
+              </div>
+              <button
+                onClick={() => setShowAdForm(!showAdForm)}
+                className="bg-socal-orange hover:bg-socal-orange-dark text-white font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-sm"
+              >
+                <Plus size={15} /> New Placement
+              </button>
+            </div>
+
+            {showAdForm && (
+              <form onSubmit={handleCreateAd} className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Type</label>
+                    <select
+                      value={adForm.ad_type}
+                      onChange={e => setAdForm({ ...adForm, ad_type: e.target.value })}
+                      className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                    >
+                      <option value="mission">Mission CTA (Foster / Volunteer)</option>
+                      <option value="sponsored">Sponsored Ad</option>
+                    </select>
+                  </div>
+                  {adForm.ad_type === 'sponsored' && (
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Sponsor Name</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. SoCal Pet Supply"
+                        value={adForm.sponsor_name}
+                        onChange={e => setAdForm({ ...adForm, sponsor_name: e.target.value })}
+                        className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <div>
-                  <h2 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                    {portalView === 'rescues' ? <Building size={18} className="text-blue-600"/> : <Heart size={18} className="text-rose-600"/>} 
-                    {app.name || app.full_name}
-                  </h2>
-                  <p className="text-xs font-medium text-slate-500 mt-1">
-                    Applied: {new Date(app.created_at).toLocaleDateString()}
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Headline</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Open your home. Save a life."
+                    value={adForm.title}
+                    onChange={e => setAdForm({ ...adForm, title: e.target.value })}
+                    className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Body Copy</label>
+                  <textarea
+                    required
+                    rows={2}
+                    placeholder="Short, mission-aligned message..."
+                    value={adForm.body}
+                    onChange={e => setAdForm({ ...adForm, body: e.target.value })}
+                    className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm resize-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Button Text</label>
+                    <input
+                      type="text"
+                      required
+                      value={adForm.cta_text}
+                      onChange={e => setAdForm({ ...adForm, cta_text: e.target.value })}
+                      className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Link URL (internal or https://)</label>
+                    <input
+                      type="text"
+                      required
+                      value={adForm.cta_url}
+                      onChange={e => setAdForm({ ...adForm, cta_url: e.target.value })}
+                      className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-1">
+                  <button type="submit" className="flex-1 bg-socal-ink text-white font-bold py-2.5 rounded-xl text-sm">
+                    Save Placement
+                  </button>
+                  <button type="button" onClick={() => setShowAdForm(false)} className="px-4 bg-socal-sand text-slate-600 font-bold rounded-xl text-sm">
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="space-y-3">
+              {ads.map(ad => (
+                <div key={ad.id} className={`bg-white p-4 rounded-xl border shadow-sm flex justify-between items-start gap-3 ${ad.is_active ? 'border-socal-sand-border' : 'border-slate-200 opacity-60'}`}>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                        ad.ad_type === 'sponsored' ? 'bg-socal-plum-light text-socal-plum' : 'bg-socal-orange-light text-socal-orange-dark'
+                      }`}>
+                        {ad.ad_type === 'sponsored' ? `Sponsored • ${ad.sponsor_name || 'Partner'}` : 'Mission CTA'}
+                      </span>
+                      <span className={`text-[10px] font-bold ${ad.is_active ? 'text-emerald-600' : 'text-slate-400'}`}>
+                        {ad.is_active ? 'Active' : 'Paused'}
+                      </span>
+                    </div>
+                    <h3 className="font-bold text-socal-ink text-sm">{ad.title}</h3>
+                    <p className="text-xs text-slate-600 mt-0.5">{ad.body}</p>
+                    <p className="text-[11px] font-mono text-slate-400 mt-1">{ad.cta_text} → {ad.cta_url}</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => handleToggleAd(ad)}
+                      title={ad.is_active ? 'Pause' : 'Activate'}
+                      className="p-2 bg-socal-sand hover:bg-socal-sand-border rounded-lg text-socal-ink"
+                    >
+                      {ad.is_active ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                    <button
+                      onClick={() => handleDeleteAd(ad.id)}
+                      title="Delete"
+                      className="p-2 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ================= SECTION 3: ABUSE REPORTS ================= */}
+        {section === 'reports' && (
+          <div className="space-y-3">
+            <h2 className="font-black text-socal-ink text-base">Submitted Abuse & Safety Reports ({abuseReports.length})</h2>
+            {abuseReports.length === 0 ? (
+              <div className="bg-white p-8 rounded-xl text-center border border-socal-sand-border">
+                <p className="text-slate-500 font-bold text-sm">No abuse reports submitted.</p>
+              </div>
+            ) : (
+              abuseReports.map(rep => (
+                <div key={rep.id} className="bg-white p-4 rounded-xl border border-rose-200 shadow-sm">
+                  <div className="flex justify-between items-start mb-1">
+                    <span className="text-xs font-extrabold text-rose-700 uppercase">{rep.category}</span>
+                    <span className="text-[11px] text-slate-400">{new Date(rep.created_at).toLocaleDateString()}</span>
+                  </div>
+                  <p className="text-sm text-socal-ink mb-2">{rep.details}</p>
+                  <p className="text-xs text-slate-500">
+                    Animal: <strong>{rep.animals?.name || rep.animal_id}</strong> ({rep.animals?.status || 'Unknown'})
                   </p>
                 </div>
-                <span className={`text-[10px] font-bold px-2 py-1 rounded-full uppercase tracking-wider ${
-                  app.status === 'pending' ? 'bg-amber-100 text-amber-800' : 
-                  app.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                }`}>
-                  {app.status}
-                </span>
-              </div>
+              ))
+            )}
+          </div>
+        )}
 
-              {/* Dynamic Content Based on Type */}
-              <div className="p-4 space-y-4">
-                {portalView === 'rescues' ? (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">EIN</span>
-                      <p className="text-sm font-mono bg-slate-50 px-2 py-1 rounded inline-block">{app.ein || 'None'}</p>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">References</span>
-                      <p className="text-sm text-slate-700">{app.reference_info || 'None provided'}</p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-4 border-b border-slate-100 pb-4">
-                      <div>
-                        <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1"><Home size={12}/> Environment</span>
-                        <p className="text-sm text-slate-700">{app.dwelling_type} ({app.rent_or_own})</p>
-                        {app.rent_or_own === 'Rent' && (
-                          <p className={`text-xs font-bold mt-1 ${app.landlord_permission ? 'text-emerald-600' : 'text-rose-600'}`}>
-                            {app.landlord_permission ? 'Landlord Approved' : 'No Landlord Proof'}
-                          </p>
-                        )}
-                      </div>
-                      <div>
-                        <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">Yard Security</span>
-                        <p className="text-sm text-slate-700">{app.fenced_yard ? `Fenced: ${app.fence_details}` : 'No Fence'}</p>
-                      </div>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1 flex items-center gap-1"><Users size={12}/> Experience & Pets</span>
-                      <p className="text-sm text-slate-700 bg-slate-50 p-2 rounded border border-slate-100">{app.current_pets || 'No current pets listed.'}</p>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Action Buttons */}
-              {activeTab === 'pending' && (
-                <div className="p-3 bg-slate-50 border-t border-slate-100 flex gap-2">
-                  <button 
-                    onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'approved') : handleFosterUpdate(app.id, app.user_id, 'approved')}
-                    className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-lg text-sm transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Check size={16} /> Approve
-                  </button>
-                  <button 
-                    onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'rejected') : handleFosterUpdate(app.id, app.user_id, 'rejected')}
-                    className="flex-1 bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-rose-600 font-bold py-2 rounded-lg text-sm transition-colors flex items-center justify-center gap-2"
-                  >
-                    <X size={16} /> Reject
-                  </button>
-                </div>
-              )}
+        {/* ================= SECTION 4: ADMIN TEAM ================= */}
+        {section === 'team' && (
+          <div className="space-y-4">
+            <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
+              <h2 className="font-black text-socal-ink text-base mb-1">Grant Partner Admin Access</h2>
+              <p className="text-xs text-slate-500 mb-3">Added emails can log in to manage.socalstrays.com or /manage.</p>
+              <form onSubmit={handleAddAdmin} className="flex gap-2">
+                <input
+                  type="email"
+                  required
+                  placeholder="partner@email.com"
+                  value={newAdminEmail}
+                  onChange={e => setNewAdminEmail(e.target.value)}
+                  className="flex-1 bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-orange"
+                />
+                <button type="submit" className="bg-socal-ink hover:bg-socal-plum text-white font-bold px-4 rounded-xl text-sm flex items-center gap-1.5">
+                  <UserPlus size={15} /> Add
+                </button>
+              </form>
             </div>
-          ))
+
+            <div className="bg-white rounded-2xl border border-socal-sand-border shadow-sm divide-y divide-socal-sand-border">
+              {adminUsers.map(admin => (
+                <div key={admin.id} className="p-3.5 flex items-center justify-between">
+                  <div>
+                    <p className="font-bold text-sm text-socal-ink">{admin.email}</p>
+                    <p className="text-[11px] text-slate-400 uppercase font-bold">{admin.role}</p>
+                  </div>
+                  {admin.email.toLowerCase() !== 'asdempsey@gmail.com' && (
+                    <button
+                      onClick={() => handleRemoveAdmin(admin)}
+                      className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg"
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
         )}
       </main>
     </div>

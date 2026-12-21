@@ -58,11 +58,12 @@ export default function Feed() {
 
     const { data: rescues } = await supabase
       .from('rescue_partners')
-      .select('user_id, name, avatar_url');
+      .select('id, user_id, name, avatar_url');
       
     if (rescues) {
       const map = rescues.reduce((acc, rescue) => {
-        acc[rescue.user_id] = rescue;
+        if (rescue.user_id) acc[rescue.user_id] = rescue;
+        if (rescue.id) acc[rescue.id] = rescue;
         return acc;
       }, {});
       setRescueMap(map);
@@ -251,7 +252,15 @@ export default function Feed() {
                     const deadline = report.animal?.urgent_deadline ? new Date(report.animal.urgent_deadline) : null;
                     const shareUrl = `${window.location.origin}/animal/${report.animal_id}`;
                     
-                    const rescue = rescueMap[report.animal?.handler_id];
+                    const rescue = rescueMap[report.animal?.rescue_partner_id] || rescueMap[report.animal?.handler_id];
+
+                    // Care Fund Metrics
+                    const fundingGoal = Number(report.animal?.funding_goal || 0);
+                    const fundsRaised = Number(report.animal?.funds_raised || 0);
+                    const hasCareFund = fundingGoal > 0;
+                    const percentFunded = hasCareFund
+                      ? Math.min(100, Math.round((fundsRaised / fundingGoal) * 100))
+                      : 0;
 
                     return (
                       <React.Fragment key={report.id}>
@@ -270,6 +279,14 @@ export default function Feed() {
                             ) : (
                               <div className={`w-full bg-socal-sand flex items-center justify-center text-slate-400 font-semibold text-sm ${viewMode === 'grid' ? 'aspect-square' : 'aspect-[4/5]'}`}>
                                 No Photo
+                              </div>
+                            )}
+
+                            {/* CARE FUND BADGE ON PHOTO (TOP LEFT) */}
+                            {hasCareFund && (
+                              <div className="absolute top-3 left-3 z-10 bg-emerald-600/95 backdrop-blur-sm text-white text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full shadow-md flex items-center gap-1">
+                                <Heart size={10} className="fill-white shrink-0" />
+                                {percentFunded >= 100 ? 'Funded' : 'Care Fund'}
                               </div>
                             )}
                             
@@ -332,9 +349,45 @@ export default function Feed() {
                               )}
                             </Link>
 
+                            {/* CARE FUND PROGRESS BAR */}
+                            {hasCareFund && (
+                              <Link
+                                to={`/animal/${report.animal_id}`}
+                                className={`block rounded-xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50 transition-colors ${
+                                  viewMode === 'grid' ? 'p-2 mt-1' : 'p-2.5 mb-3'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1 mb-1">
+                                  <span className={`font-extrabold text-emerald-800 flex items-center gap-1 truncate ${viewMode === 'grid' ? 'text-[10px]' : 'text-xs'}`}>
+                                    <Heart size={viewMode === 'grid' ? 10 : 12} className="text-emerald-600 fill-emerald-600 shrink-0" />
+                                    <span>
+                                      ${fundsRaised.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                                      <span className="font-semibold text-emerald-700/80">
+                                        {' '}/ ${fundingGoal.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                                      </span>
+                                    </span>
+                                  </span>
+                                  <span className={`font-black text-emerald-700 shrink-0 ${viewMode === 'grid' ? 'text-[10px]' : 'text-xs'}`}>
+                                    {percentFunded}%
+                                  </span>
+                                </div>
+                                <div className="w-full bg-white rounded-full h-1.5 overflow-hidden border border-emerald-200/80">
+                                  <div
+                                    className="bg-emerald-500 h-1.5 rounded-full transition-all"
+                                    style={{ width: `${percentFunded}%` }}
+                                  />
+                                </div>
+                                {viewMode === 'list' && (
+                                  <p className="text-[11px] font-bold text-emerald-700 mt-1.5">
+                                    {percentFunded >= 100 ? 'Goal reached — tap to view Care Fund' : 'Financial support requested — tap to donate'}
+                                  </p>
+                                )}
+                              </Link>
+                            )}
+
                             {/* RESCUE BADGE */}
                             {rescue && viewMode === 'list' && (
-                              <Link to={`/rescue/${report.animal.handler_id}`} className="flex items-center gap-2 mb-3 w-fit group">
+                              <Link to={`/rescue/${rescue.id || report.animal.handler_id}`} className="flex items-center gap-2 mb-3 w-fit group">
                                 {rescue.avatar_url ? (
                                   <img src={rescue.avatar_url} className="w-5 h-5 rounded-full object-cover border border-socal-plum/25" alt={rescue.name} />
                                 ) : (
