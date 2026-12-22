@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from '../supabaseClient';
+import {
+  supabase,
+  setKeepLoggedInPreference,
+  getKeepLoggedInPreference
+} from '../supabaseClient';
 import { 
   X, Mail, Lock, ShieldCheck, Heart, Camera, 
   Phone, ArrowLeft, CheckCircle2
@@ -23,6 +27,7 @@ export default function AuthModal({ isOpen, onClose }) {
   // Auth State
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [keepLoggedIn, setKeepLoggedIn] = useState(getKeepLoggedInPreference());
   
   // Personal Info State
   const [firstName, setFirstName] = useState('');
@@ -37,6 +42,7 @@ export default function AuthModal({ isOpen, onClose }) {
 
   useEffect(() => {
     if (isOpen) {
+      setKeepLoggedIn(getKeepLoggedInPreference());
       supabase.auth.getSession().then(({ data: { session } }) => {
         if (session && !session.user.user_metadata?.onboarding_complete) {
           const meta = session.user.user_metadata;
@@ -63,9 +69,16 @@ export default function AuthModal({ isOpen, onClose }) {
 
   const handleGoogleAuth = async () => {
     setLoading(true);
+    setKeepLoggedInPreference(keepLoggedIn);
+
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: window.location.origin }
+      options: {
+        redirectTo: window.location.origin,
+        queryParams: {
+          prompt: 'select_account'
+        }
+      }
     });
     if (error) {
       alert(error.message);
@@ -76,6 +89,7 @@ export default function AuthModal({ isOpen, onClose }) {
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setKeepLoggedInPreference(keepLoggedIn);
 
     if (isLogin) {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -255,6 +269,16 @@ export default function AuthModal({ isOpen, onClose }) {
                   <Lock size={18} className="absolute left-3.5 top-3.5 text-slate-400" />
                 </div>
               </div>
+
+              <label className="flex items-center gap-2.5 cursor-pointer select-none pt-1">
+                <input
+                  type="checkbox"
+                  checked={keepLoggedIn}
+                  onChange={e => setKeepLoggedIn(e.target.checked)}
+                  className="w-4 h-4 accent-socal-orange rounded border-socal-sand-border"
+                />
+                <span className="text-sm font-bold text-slate-600">Keep me logged in</span>
+              </label>
 
               <button type="submit" disabled={loading} className="w-full bg-socal-orange hover:bg-socal-orange-dark text-white font-black py-4 rounded-xl shadow-md transition-all text-lg mt-2 disabled:opacity-50">
                 {loading ? 'Processing...' : (isLogin ? 'Log In' : 'Continue')}

@@ -8,7 +8,7 @@ import {
 import FollowButton from '../components/FollowButton';
 import ShareButton from '../components/ShareButton';
 
-export default function Feed() {
+export default function Feed({ onRequireAuth }) {
   const [reports, setReports] = useState([]);
   const [rescueMap, setRescueMap] = useState({});
   const [loading, setLoading] = useState(true);
@@ -27,26 +27,7 @@ export default function Feed() {
   const [newComment, setNewComment] = useState({});
   const [showComments, setShowComments] = useState({});
 
-  useEffect(() => {
-    const initFeed = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      setSession(session);
-      
-      if (session) {
-        const { data: follows } = await supabase
-          .from('follows')
-          .select('animal_id')
-          .eq('user_id', session.user.id);
-        if (follows) setFollowedAnimals(new Set(follows.map(f => f.animal_id)));
-      }
-      
-      fetchFeed();
-    };
-
-    initFeed();
-  }, []);
-
-  const fetchFeed = async () => {
+  const fetchFeed = async (currentSession) => {
     setLoading(true);
     
     const { data: sightings } = await supabase
@@ -69,27 +50,67 @@ export default function Feed() {
       setRescueMap(map);
     }
 
-    const { data: commentsData } = await supabase
-      .from('comments')
-      .select('*, profiles(first_name)')
-      .order('created_at', { ascending: true });
-    
-    if (commentsData) {
-      const groupedComments = commentsData.reduce((acc, comment) => {
-        const key = comment.animal_id || comment.sighting_id; 
-        if (!acc[key]) acc[key] = [];
-        acc[key].push(comment);
-        return acc;
-      }, {});
-      setComments(groupedComments);
+    if (currentSession) {
+      const { data: commentsData } = await supabase
+        .from('comments')
+        .select('*, profiles(first_name)')
+        .order('created_at', { ascending: true });
+      
+      if (commentsData) {
+        const groupedComments = commentsData.reduce((acc, comment) => {
+          const key = comment.animal_id || comment.sighting_id; 
+          if (!acc[key]) acc[key] = [];
+          acc[key].push(comment);
+          return acc;
+        }, {});
+        setComments(groupedComments);
+      }
+
+      const { data: follows } = await supabase
+        .from('follows')
+        .select('animal_id')
+        .eq('user_id', currentSession.user.id);
+      if (follows) setFollowedAnimals(new Set(follows.map(f => f.animal_id)));
+    } else {
+      setComments({});
+      setFollowedAnimals(new Set());
     }
 
     setLoading(false);
   };
 
+  useEffect(() => {
+    const initFeed = async () => {
+      const { data: { session: initialSession } } = await supabase.auth.getSession();
+      setSession(initialSession);
+      fetchFeed(initialSession);
+    };
+
+    initFeed();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      fetchFeed(nextSession);
+    });
+
+    const handleAnimalAdded = async () => {
+      const { data: { session: latestSession } } = await supabase.auth.getSession();
+      fetchFeed(latestSession);
+    };
+
+    window.addEventListener('socalstrays:animal-added', handleAnimalAdded);
+
+    return () => {
+      subscription.unsubscribe();
+      window.removeEventListener('socalstrays:animal-added', handleAnimalAdded);
+    };
+  }, []);
+
   const handleAddComment = async (animalId, e) => {
     e.preventDefault();
-    if (!session) return alert('Please log in to post a comment.');
+    if (!session) return onRequireAuth?.();
     
     const commentText = newComment[animalId];
     if (!commentText || !commentText.trim()) return;
@@ -135,7 +156,12 @@ export default function Feed() {
     return true;
   });
 
-  const groupedReports = filteredReports.reduce((groups, report) => {
+  // Cap anonymous visitors to 3 animals before prompting login/registration
+  const ANON_LIMIT = 3;
+  const isGateActive = !session && filteredReports.length > ANON_LIMIT;
+  const visibleReports = session ? filteredReports : filteredReports.slice(0, ANON_LIMIT);
+
+  const groupedReports = visibleReports.reduce((groups, report) => {
     const { groupKey } = formatDateTime(report.created_at);
     if (!groups[groupKey]) groups[groupKey] = [];
     groups[groupKey].push(report);
@@ -177,7 +203,7 @@ export default function Feed() {
           </button>
           <button 
             onClick={() => {
-              if (!session) return alert("Please log in to view animals you follow.");
+              if (!session) return onRequireAuth?.();
               setPrimaryStream('Following');
             }}
             className={`flex-1 py-2.5 text-xs sm:text-sm font-bold rounded-lg transition-all ${
@@ -387,7 +413,7 @@ export default function Feed() {
 
                             {/* RESCUE BADGE */}
                             {rescue && viewMode === 'list' && (
-                              <Link to={`/rescue/${rescue.id || report.animal.handler_id}`} className="flex items-center gap-2 mb-3 w-fit group">
+                              <Link to={`/rescue/${rescue.id || report.animal?.handler_id}`} className="flex items-center gap-2 mb-3 w-fit group">
                                 {rescue.avatar_url ? (
                                   <img src={rescue.avatar_url} className="w-5 h-5 rounded-full object-cover border border-socal-plum/25" alt={rescue.name} />
                                 ) : (
@@ -408,14 +434,19 @@ export default function Feed() {
 
                                 <div className="border-t border-socal-sand-border/80 pt-3">
                                   <button 
-                                    onClick={() => setShowComments({ ...showComments, [report.animal_id]: !isShowingComments })}
+                                    onClick={() => {
+                                      if (!session) return onRequireAuth?.();
+                                      setShowComments({ ...showComments, [report.animal_id]: !isShowingComments });
+                                    }}
                                     className="flex items-center gap-1.5 text-slate-500 hover:text-socal-ink transition-colors text-xs font-bold mb-3"
                                   >
                                     <MessageCircle size={16} />
-                                    {postComments.length} {postComments.length === 1 ? 'Comment' : 'Comments'}
+                                    {session
+                                      ? `${postComments.length} ${postComments.length === 1 ? 'Comment' : 'Comments'}`
+                                      : 'Log in to view comments'}
                                   </button>
 
-                                  {isShowingComments && (
+                                  {session && isShowingComments && (
                                     <div className="space-y-2 mb-3">
                                       {postComments.map((c) => (
                                         <div key={c.id} className="text-sm">
@@ -426,19 +457,19 @@ export default function Feed() {
                                     </div>
                                   )}
 
-                                  <form onSubmit={(e) => handleAddComment(report.animal_id, e)} className="flex items-center gap-2">
-                                    <input 
-                                      type="text" placeholder="Add a comment..." 
-                                      className="flex-grow bg-socal-sand border border-socal-sand-border rounded-full px-4 py-2 text-sm outline-none focus:bg-white focus:ring-2 focus:ring-socal-orange transition-all disabled:opacity-50"
-                                      value={newComment[report.animal_id] || ''}
-                                      onChange={(e) => setNewComment({ ...newComment, [report.animal_id]: e.target.value })}
-                                      disabled={!session}
-                                      onClick={() => { if (!session) alert("Please log in to comment."); }}
-                                    />
-                                    <button type="submit" disabled={!newComment[report.animal_id]?.trim() || !session} className="p-2 text-socal-orange hover:bg-socal-orange-light rounded-full transition-colors disabled:opacity-50">
-                                      <Send size={18} />
-                                    </button>
-                                  </form>
+                                  {session && (
+                                    <form onSubmit={(e) => handleAddComment(report.animal_id, e)} className="flex items-center gap-2">
+                                      <input 
+                                        type="text" placeholder="Add a comment..." 
+                                        className="flex-grow bg-socal-sand border border-socal-sand-border rounded-full px-4 py-2 text-sm outline-none focus:bg-white focus:ring-2 focus:ring-socal-orange transition-all"
+                                        value={newComment[report.animal_id] || ''}
+                                        onChange={(e) => setNewComment({ ...newComment, [report.animal_id]: e.target.value })}
+                                      />
+                                      <button type="submit" disabled={!newComment[report.animal_id]?.trim()} className="p-2 text-socal-orange hover:bg-socal-orange-light rounded-full transition-colors disabled:opacity-50">
+                                        <Send size={18} />
+                                      </button>
+                                    </form>
+                                  )}
                                 </div>
                               </>
                             )}
@@ -456,10 +487,7 @@ export default function Feed() {
                               Join our Southern California network of fosters. Complete one master profile and instantly apply to help local rescues in need.
                             </p>
                             <button 
-                              onClick={() => {
-                                window.scrollTo({ top: 0, behavior: 'smooth' });
-                                alert('Please use the Log In button at the top of the screen to create your Foster profile!');
-                              }} 
+                              onClick={() => onRequireAuth?.()} 
                               className="bg-white text-socal-ink font-extrabold py-3 px-8 rounded-xl shadow-md hover:bg-socal-sand transition-all relative z-10 hover:scale-105"
                             >
                               Become a Foster
@@ -473,6 +501,24 @@ export default function Feed() {
               </div>
             );
           })
+        )}
+
+        {/* ANONYMOUS 3-ANIMAL LOGIN / REGISTER WALL */}
+        {isGateActive && (
+          <div className="bg-white rounded-2xl p-6 border border-socal-sand-border shadow-md text-center space-y-3">
+            <h3 className="text-lg font-extrabold text-socal-ink">
+              Sign in to see more animals
+            </h3>
+            <p className="text-sm text-slate-600">
+              Create a free account or log in to browse the full feed, view comments, and follow rescues in your area.
+            </p>
+            <button
+              onClick={() => onRequireAuth?.()}
+              className="w-full bg-socal-ink hover:bg-socal-plum text-white font-extrabold py-3.5 rounded-xl shadow-sm transition-colors"
+            >
+              Log In or Create Account
+            </button>
+          </div>
         )}
       </div>
 

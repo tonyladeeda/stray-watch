@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Routes, Route, useNavigate } from 'react-router-dom';
-import { Camera, Plus, Clock, X, Heart } from 'lucide-react';
+import { Routes, Route, Link, useNavigate } from 'react-router-dom';
+import { Camera, Plus, Clock, X, Heart, Shield } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import Auth from './Auth';
 import Header from './components/Header';
@@ -18,7 +18,46 @@ import RescueDashboard from './pages/RescueDashboard';
 import FosterApplication from './pages/FosterApplication';
 import MasterProfileWizard from './pages/MasterProfileWizard';
 import RescueProfile from './pages/RescueProfile';
-import LandingPage from './pages/LandingPage';
+
+function RequireAuth({ session, authLoading, onOpenAuth, children }) {
+  if (authLoading) {
+    return (
+      <div className="p-8 text-center font-bold text-slate-500">
+        Checking session...
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <div className="p-6 mt-10 mx-4 bg-white rounded-2xl border border-socal-sand-border shadow-sm text-center space-y-4">
+        <div className="w-12 h-12 rounded-full bg-socal-orange-light text-socal-orange flex items-center justify-center mx-auto">
+          <Shield size={24} />
+        </div>
+        <h2 className="text-xl font-extrabold text-socal-ink">Account Required</h2>
+        <p className="text-sm text-slate-600">
+          Please log in or create a free account to view animal profiles, comments, directory listings, and rescue tools.
+        </p>
+        <div className="flex flex-col gap-2 pt-2">
+          <button
+            onClick={onOpenAuth}
+            className="w-full bg-socal-ink hover:bg-socal-plum text-white font-bold py-3 rounded-xl shadow-sm transition-colors"
+          >
+            Log In / Sign Up
+          </button>
+          <Link
+            to="/"
+            className="w-full bg-socal-sand hover:bg-socal-sand-border text-socal-ink font-bold py-3 rounded-xl transition-colors"
+          >
+            Back to Feed
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  return children;
+}
 
 export default function App() {
   const navigate = useNavigate();
@@ -27,6 +66,7 @@ export default function App() {
   const [isReporting, setIsReporting] = useState(false);
   const [reportType, setReportType] = useState('Stray');
   const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [showAuth, setShowAuth] = useState(false);
 
   const [pendingReportType, setPendingReportType] = useState(null);
@@ -60,6 +100,8 @@ export default function App() {
       } else {
         setUserRescueId(null);
       }
+
+      setAuthLoading(false);
     };
 
     supabase.auth.getSession().then(({ data: { session } }) => handleSession(session));
@@ -68,11 +110,6 @@ export default function App() {
     } = supabase.auth.onAuthStateChange((_event, session) => handleSession(session));
     return () => subscription.unsubscribe();
   }, [pendingReportType]);
-
-  const host = window.location.hostname;
-  if (host === 'socalstrays.com' || host === 'www.socalstrays.com') {
-    return <LandingPage />;
-  }
 
   const openReportModal = (type) => {
     setIsMenuOpen(false);
@@ -91,6 +128,8 @@ export default function App() {
     navigate('/');
   };
 
+  const openAuth = () => setIsAuthModalOpen(true);
+
   if (showAuth && !session) {
     return (
       <div className="relative max-w-md mx-auto min-h-screen bg-socal-sand">
@@ -104,41 +143,101 @@ export default function App() {
       </div>
     );
   }
-  // Dedicated Admin CMS subdomain (manage.socalstrays.com)
-  const isManageSubdomain = window.location.hostname.startsWith('manage.');
-  if (isManageSubdomain) {
-    return (
-      <div className="min-h-screen bg-socal-sand">
-        <AdminPortal />
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-md mx-auto bg-socal-sand min-h-screen relative font-sans text-socal-ink shadow-2xl flex flex-col">
       <Header
         session={session}
         userRescueId={userRescueId}
-        onOpenAuth={() => setIsAuthModalOpen(true)}
+        onOpenAuth={openAuth}
         onLogOut={handleLogOut}
       />
 
       <main className="pb-24 min-h-[calc(100vh-4rem)] bg-socal-sand flex-grow">
         <Routes>
-          <Route path="/" element={<Feed />} />
-          <Route path="/directory" element={<Directory />} />
-          <Route path="/directory/:id" element={<DirectoryProfile />} />
-          <Route path="/animal/:id" element={<AnimalProfile />} />
-          <Route path="/profile" element={<ProfileSettings />} />
-          <Route path="/settings" element={<ProfileSettings />} />
-          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/" element={<Feed onRequireAuth={openAuth} />} />
           <Route path="/admin" element={<AdminPortal />} />
-          <Route path="/rescue/:id?" element={<RescueProfile />} />
-          <Route path="/rescue-dashboard" element={<RescueDashboard />} />
-          <Route path="/foster-application" element={<FosterApplication />} />
-          <Route path="/foster-profile-setup" element={<MasterProfileWizard />} />
-          <Route path="/manage" element={<AdminPortal />} />
-          <Route path="/admin" element={<AdminPortal />} />
+
+          <Route
+            path="/directory"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <Directory />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/directory/:id"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <DirectoryProfile />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/animal/:id"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <AnimalProfile />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <ProfileSettings />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <ProfileSettings />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/dashboard"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <Dashboard />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/rescue/:id?"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <RescueProfile />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/rescue-dashboard"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <RescueDashboard />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/foster-application"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <FosterApplication />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/foster-profile-setup"
+            element={
+              <RequireAuth session={session} authLoading={authLoading} onOpenAuth={openAuth}>
+                <MasterProfileWizard />
+              </RequireAuth>
+            }
+          />
         </Routes>
       </main>
 
