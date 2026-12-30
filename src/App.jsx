@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Routes, Route, Link, useNavigate } from 'react-router-dom';
+import { Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
 import { Camera, Plus, Clock, X, Heart, Shield } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import Auth from './Auth';
@@ -18,6 +18,8 @@ import RescueDashboard from './pages/RescueDashboard';
 import FosterApplication from './pages/FosterApplication';
 import MasterProfileWizard from './pages/MasterProfileWizard';
 import RescueProfile from './pages/RescueProfile';
+import SurveyPage from './pages/SurveyPage';
+import LandingPage from './pages/LandingPage';
 
 function RequireAuth({ session, authLoading, onOpenAuth, children }) {
   if (authLoading) {
@@ -61,6 +63,7 @@ function RequireAuth({ session, authLoading, onOpenAuth, children }) {
 
 export default function App() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isReporting, setIsReporting] = useState(false);
@@ -130,6 +133,22 @@ export default function App() {
 
   const openAuth = () => setIsAuthModalOpen(true);
 
+  const cleanPath = location.pathname.replace(/\/$/, '') || '/';
+
+  // Standalone public survey (works on socalstrays.com/share and localhost:5173/share)
+  if (cleanPath === '/share') {
+    return <SurveyPage />;
+  }
+
+  // Standalone marketing landing page (live on socalstrays.com, or preview locally at /landing)
+  const isMarketingDomain =
+    window.location.hostname === 'socalstrays.com' ||
+    window.location.hostname === 'www.socalstrays.com';
+
+  if (isMarketingDomain || cleanPath === '/landing') {
+    return <LandingPage />;
+  }
+
   if (showAuth && !session) {
     return (
       <div className="relative max-w-md mx-auto min-h-screen bg-socal-sand">
@@ -157,7 +176,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Feed onRequireAuth={openAuth} />} />
           <Route path="/admin" element={<AdminPortal />} />
-
+          <Route path="/share" element={<SurveyPage />} />
           <Route
             path="/directory"
             element={

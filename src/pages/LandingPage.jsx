@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 
 export default function LandingPage() {
@@ -60,6 +61,12 @@ export default function LandingPage() {
             <a href="#transparency" className="hover:text-[#111827] transition-colors">
               Transparency
             </a>
+            <Link
+              to="/share"
+              className="text-[#D95D39] font-bold hover:text-[#c5502e] transition-colors"
+            >
+              Community Survey
+            </Link>
             <a
               href="#waitlist"
               className="bg-[#111827] text-white px-5 py-2.5 rounded-full hover:bg-slate-800 transition-colors"
@@ -68,12 +75,14 @@ export default function LandingPage() {
             </a>
           </nav>
 
-          <a
-            href="#waitlist"
-            className="md:hidden bg-[#111827] text-white text-xs font-bold px-4 py-2 rounded-full hover:bg-slate-800 transition-colors"
-          >
-            Get Notified
-          </a>
+          <div className="md:hidden flex items-center gap-2">
+            <Link
+              to="/share"
+              className="bg-[#D95D39] text-white text-xs font-bold px-3.5 py-2 rounded-full hover:bg-[#c5502e] transition-colors"
+            >
+              Take Survey
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -99,22 +108,22 @@ export default function LandingPage() {
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
-                <a
-                  href="#waitlist"
+                <Link
+                  to="/share"
                   className="bg-[#D95D39] text-white font-bold px-7 py-3.5 rounded-xl shadow-sm hover:bg-[#c5502e] transition-colors"
                 >
-                  Join the Launch List
-                </a>
+                  Share What’s Broken (2-Min Survey) →
+                </Link>
                 <a
-                  href="#why"
+                  href="#waitlist"
                   className="bg-white border border-slate-300 text-[#111827] font-bold px-7 py-3.5 rounded-xl hover:bg-slate-50 transition-colors"
                 >
-                  Why This Matters
+                  Join the Launch List
                 </a>
               </div>
 
               <p className="text-xs font-medium text-slate-500 pt-1">
-                Currently rolling out to select Southern California rescue partners and fosters.
+                Foster, rescue, or volunteer? Tell us anonymously what would actually make your life easier.
               </p>
             </div>
 
@@ -320,8 +329,32 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* Community Survey Callout */}
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-20 pb-6">
+          <div className="bg-[#FDF1E6] border border-[#F4A261]/50 rounded-3xl p-8 sm:p-12 max-w-3xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6 shadow-sm">
+            <div className="text-center sm:text-left space-y-2">
+              <span className="inline-block text-xs font-extrabold uppercase tracking-wider text-[#D95D39]">
+                Help Shape SoCalStrays
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#111827]">
+                Are you a foster, rescue, or volunteer?
+              </h2>
+              <p className="text-sm text-slate-700 leading-relaxed max-w-lg">
+                Before we finalize our tools, we want to hear directly from the people on the ground.
+                Take our anonymous 2-minute check-in and tell us what’s actually broken.
+              </p>
+            </div>
+            <Link
+              to="/share"
+              className="shrink-0 bg-[#D95D39] hover:bg-[#c5502e] text-white font-bold px-7 py-3.5 rounded-xl shadow-sm transition-colors text-sm whitespace-nowrap"
+            >
+              Share Your Experience →
+            </Link>
+          </div>
+        </section>
+
         {/* Waitlist Section */}
-        <section id="waitlist" className="max-w-6xl mx-auto px-4 sm:px-6 py-20 sm:py-24">
+        <section id="waitlist" className="max-w-6xl mx-auto px-4 sm:px-6 py-14 sm:py-20">
           <div className="bg-white border border-slate-200/80 rounded-3xl p-8 sm:p-14 text-center max-w-3xl mx-auto shadow-sm">
             <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-[#F4A261]/20 text-[#111827] mb-5">
               Early Access
@@ -413,6 +446,9 @@ export default function LandingPage() {
             <a href="#transparency" className="hover:text-[#111827] transition-colors">
               Transparency
             </a>
+            <Link to="/share" className="text-[#D95D39] hover:text-[#c5502e] transition-colors">
+              Community Survey
+            </Link>
             <a href="#waitlist" className="hover:text-[#111827] transition-colors">
               Get Notified
             </a>
