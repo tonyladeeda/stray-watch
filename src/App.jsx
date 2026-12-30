@@ -64,6 +64,9 @@ function RequireAuth({ session, authLoading, onOpenAuth, children }) {
 export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isReporting, setIsReporting] = useState(false);
