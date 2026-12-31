@@ -20,6 +20,7 @@ import MasterProfileWizard from './pages/MasterProfileWizard';
 import RescueProfile from './pages/RescueProfile';
 import SurveyPage from './pages/SurveyPage';
 import LandingPage from './pages/LandingPage';
+import SupportPage from './pages/SupportPage';
 
 function RequireAuth({ session, authLoading, onOpenAuth, children }) {
   if (authLoading) {
@@ -200,6 +201,7 @@ export default function App() {
       <main className="pb-24 min-h-[calc(100vh-4rem)] bg-socal-sand flex-grow">
         <Routes>
           <Route path="/" element={<Feed onRequireAuth={openAuth} />} />
+          <Route path="/support" element={<SupportPage session={session} />} />
           <Route path="/admin" element={<AdminPortal />} />
           <Route path="/share" element={<SurveyPage />} />
           <Route
@@ -285,7 +287,7 @@ export default function App() {
         </Routes>
       </main>
 
-      {!isReporting && (
+      {!isReporting && cleanPath !== '/support' && (
         <>
           {isMenuOpen && (
             <div

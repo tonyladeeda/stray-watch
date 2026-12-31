@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Bell, Settings as SettingsIcon, Bug, LogOut, Edit2, User, Building
+  Bell, Settings as SettingsIcon, Bug, LogOut, Edit2, User, Building, Heart
 } from 'lucide-react';
 
 export default function Header({ session, userRescueId, onOpenAuth, onLogOut }) {
@@ -111,6 +111,13 @@ export default function Header({ session, userRescueId, onOpenAuth, onLogOut }) 
                       </Link>
                     )}
                     <Link
+                      to="/support"
+                      onClick={() => setIsProfileMenuOpen(false)}
+                      className="flex items-center gap-3 px-3 py-2.5 rounded-xl bg-socal-plum-light/60 hover:bg-socal-plum-light text-socal-plum font-bold text-sm transition-colors"
+                    >
+                      <Heart size={18} className="text-socal-plum" /> Support SoCalStrays
+                    </Link>
+                    <Link
                       to={publicProfileRoute}
                       onClick={() => setIsProfileMenuOpen(false)}
                       className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-socal-sand text-socal-ink font-bold text-sm transition-colors"
@@ -124,16 +131,13 @@ export default function Header({ session, userRescueId, onOpenAuth, onLogOut }) 
                     >
                       <SettingsIcon size={18} className="text-slate-400" /> Settings
                     </Link>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsProfileMenuOpen(false);
-                        alert('Feedback modal goes here');
-                      }}
+                    <Link
+                      to="/support#contact-section"
+                      onClick={() => setIsProfileMenuOpen(false)}
                       className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-socal-sand text-socal-ink font-bold text-sm transition-colors"
                     >
                       <Bug size={18} className="text-slate-400" /> Give Feedback
-                    </button>
+                    </Link>
                   </div>
 
                   <div className="p-2 border-t border-socal-sand-border">
@@ -151,13 +155,21 @@ export default function Header({ session, userRescueId, onOpenAuth, onLogOut }) 
           </div>
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={onOpenAuth}
-          className="text-sm font-bold text-white bg-socal-orange hover:bg-socal-orange-dark px-4 py-1.5 rounded-full shadow-sm transition-colors"
-        >
-          Log In
-        </button>
+        <div className="flex items-center gap-2">
+          <Link
+            to="/support"
+            className="text-xs font-extrabold text-socal-plum bg-socal-plum-light hover:bg-socal-plum/15 border border-socal-plum/20 px-3 py-1.5 rounded-full transition-colors flex items-center gap-1"
+          >
+            <Heart size={13} /> Support
+          </Link>
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="text-sm font-bold text-white bg-socal-orange hover:bg-socal-orange-dark px-4 py-1.5 rounded-full shadow-sm transition-colors"
+          >
+            Log In
+          </button>
+        </div>
       )}
     </header>
   );
