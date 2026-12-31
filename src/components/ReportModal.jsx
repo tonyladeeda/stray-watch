@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import {
   X, Camera, MapPin, Link as LinkIcon, Building,
-  CheckCircle2, Crosshair, Loader2, Heart
+  CheckCircle2, Crosshair, Loader2, Heart, AlertTriangle, Phone
 } from 'lucide-react';
 
 const INITIAL_FORM_DATA = {
@@ -20,7 +20,12 @@ const INITIAL_FORM_DATA = {
   urgent_deadline: '',
   status: 'In-care',
   available_for_foster: true,
-  available_for_adoption: false
+  available_for_adoption: false,
+  lost_sub_type: 'Lost',
+  is_flyer_post: false,
+  last_seen_at: '',
+  owner_contact: '',
+  reward_info: ''
 };
 
 export default function ReportModal({ isOpen, onClose, reportType, rescueId = null, onSuccess }) {
@@ -38,6 +43,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
   const isShelter = reportType === 'Shelter Urgent';
   const isRescueIntake = reportType === 'Rescue Intake';
   const isStray = reportType === 'Stray';
+  const isLost = reportType === 'Lost';
 
   useEffect(() => {
     if (!isOpen) return;
@@ -156,16 +162,20 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
         }
       }
 
-      const resolvedStatus = isRescueIntake
+      const resolvedStatus = isLost
+        ? formData.lost_sub_type
+        : isRescueIntake
         ? formData.status
-        : (isShelter ? 'In-care' : 'Spotted');
+        : isShelter
+        ? 'In-care'
+        : 'Spotted';
 
       const animalPayload = {
-        record_type: isShelter ? 'Shelter Urgent' : (isRescueIntake ? 'Rescue' : 'Stray'),
+        record_type: isLost ? 'Lost' : isShelter ? 'Shelter Urgent' : isRescueIntake ? 'Rescue' : 'Stray',
         status: resolvedStatus,
         name: formData.name || null,
         type: formData.type,
-        breed: isRescueIntake ? (formData.breed || null) : null,
+        breed: (isRescueIntake || isLost) ? (formData.breed || null) : null,
         sex: formData.sex,
         age: formData.age,
         size: formData.size,
@@ -178,7 +188,12 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
         handler_email: (isShelter || isRescueIntake) ? session.user.email : null,
         rescue_partner_id: isRescueIntake ? (resolvedRescueId || null) : null,
         available_for_foster: isRescueIntake ? formData.available_for_foster : false,
-        available_for_adoption: isRescueIntake ? formData.available_for_adoption : false
+        available_for_adoption: isRescueIntake ? formData.available_for_adoption : false,
+        lost_sub_type: isLost ? formData.lost_sub_type : null,
+        last_seen_at: isLost && formData.last_seen_at ? new Date(formData.last_seen_at).toISOString() : null,
+        owner_contact: isLost ? (formData.owner_contact || null) : null,
+        is_flyer_post: isLost ? formData.is_flyer_post : false,
+        reward_info: isLost ? (formData.reward_info || null) : null
       };
 
       const { data: animalData, error: animalError } = await supabase
@@ -233,6 +248,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
             {isShelter && <span className="text-rose-600 flex items-center gap-2"><Building size={20} /> Shelter Alert</span>}
             {isRescueIntake && <span className="text-indigo-600 flex items-center gap-2"><Heart size={20} /> Add Rescue Animal</span>}
             {isStray && <span className="text-cyan-600 flex items-center gap-2"><Camera size={20} /> Report Sighting</span>}
+            {isLost && <span className="text-amber-600 flex items-center gap-2"><AlertTriangle size={20} /> Lost / Stolen Pet</span>}
           </h2>
           <button
             type="button"
@@ -246,6 +262,71 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
         <div className="p-6 overflow-y-auto">
           {step === 1 && (
             <form onSubmit={handleSubmit} className="space-y-5">
+
+              {/* LOST / STOLEN TYPE & FLYER TOGGLE */}
+              {isLost && (
+                <div className="bg-amber-50 p-4 rounded-xl border border-amber-200 space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-amber-800 uppercase tracking-wider mb-1.5">
+                      Alert Type
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, lost_sub_type: 'Lost' }))}
+                        className={`py-2.5 rounded-lg text-xs font-black transition-all border ${
+                          formData.lost_sub_type === 'Lost'
+                            ? 'bg-amber-500 text-white border-amber-600 shadow-sm'
+                            : 'bg-white text-slate-600 border-amber-200 hover:bg-amber-100/50'
+                        }`}
+                      >
+                        Lost / Missing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, lost_sub_type: 'Stolen' }))}
+                        className={`py-2.5 rounded-lg text-xs font-black transition-all border ${
+                          formData.lost_sub_type === 'Stolen'
+                            ? 'bg-rose-600 text-white border-rose-700 shadow-sm'
+                            : 'bg-white text-slate-600 border-amber-200 hover:bg-rose-50'
+                        }`}
+                      >
+                        Stolen
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-amber-800 uppercase tracking-wider mb-1.5">
+                      Who is Posting?
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, is_flyer_post: false }))}
+                        className={`py-2.5 px-2 rounded-lg text-xs font-bold transition-all border ${
+                          !formData.is_flyer_post
+                            ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                            : 'bg-white text-slate-600 border-amber-200 hover:bg-amber-100/50'
+                        }`}
+                      >
+                        I&apos;m the Owner
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, is_flyer_post: true }))}
+                        className={`py-2.5 px-2 rounded-lg text-xs font-bold transition-all border ${
+                          formData.is_flyer_post
+                            ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                            : 'bg-white text-slate-600 border-amber-200 hover:bg-amber-100/50'
+                        }`}
+                      >
+                        From a Street Flyer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {isShelter && (
                 <div className="bg-rose-50 p-4 rounded-xl border border-rose-100 mb-4">
@@ -287,20 +368,25 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                 />
                 <div className={`flex flex-col items-center gap-2 font-bold ${photoFiles.length > 0 ? 'text-emerald-600' : 'text-slate-600'}`}>
                   {photoFiles.length > 0 ? <CheckCircle2 size={32} /> : <Camera size={32} className="text-slate-400 group-hover:scale-110 transition-transform" />}
-                  {photoFiles.length > 0 ? `${photoFiles.length} Photo(s) Attached` : 'Add / Take Photo'}
+                  {photoFiles.length > 0 ? `${photoFiles.length} Photo(s) Attached` : (isLost ? 'Add Pet Photo or Street Flyer' : 'Add / Take Photo')}
                 </div>
                 {isStray && (
                   <p className="text-xs text-slate-500 mt-2">
                     Location will be auto-extracted from photo data if available.
                   </p>
                 )}
+                {isLost && (
+                  <p className="text-xs text-slate-500 mt-2">
+                    Upload a clear photo of the pet, or snap a photo of a street flyer.
+                  </p>
+                )}
               </label>
 
               <div className="grid grid-cols-2 gap-4">
-                {(isShelter || isRescueIntake) && (
+                {(isShelter || isRescueIntake || isLost) && (
                   <div className="col-span-2">
                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                      Animal Name {isRescueIntake && '*'}
+                      {isLost ? 'Pet Name' : 'Animal Name'} {isRescueIntake && '*'}
                     </label>
                     <input
                       type="text"
@@ -343,7 +429,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                   </select>
                 </div>
 
-                {isRescueIntake && (
+                {(isRescueIntake || isLost) && (
                   <div className="col-span-2">
                     <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Breed / Mix</label>
                     <input
@@ -352,7 +438,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                       placeholder="e.g. Shepherd Mix"
                       value={formData.breed}
                       onChange={handleChange}
-                      className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-400"
+                      className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-slate-400"
                     />
                   </div>
                 )}
@@ -446,6 +532,57 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                 </div>
               )}
 
+              {/* LOST / STOLEN DETAILS BLOCK */}
+              {isLost && (
+                <div className="bg-amber-50/70 p-4 rounded-xl border border-amber-200 space-y-4">
+                  <div>
+                    <label className="block text-xs font-bold text-amber-900 uppercase tracking-wider mb-1">
+                      {formData.is_flyer_post ? 'Contact Info on Flyer *' : 'Owner Contact (Phone or Email) *'}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        name="owner_contact"
+                        value={formData.owner_contact}
+                        onChange={handleChange}
+                        required
+                        placeholder="e.g. (310) 555-0199 or name@email.com"
+                        className="w-full bg-white border border-amber-300 p-3 pl-10 rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                      <Phone size={16} className="absolute left-3.5 top-3.5 text-amber-500" />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-amber-900 uppercase tracking-wider mb-1">
+                        Last Seen Date
+                      </label>
+                      <input
+                        type="datetime-local"
+                        name="last_seen_at"
+                        value={formData.last_seen_at}
+                        onChange={handleChange}
+                        className="w-full bg-white border border-amber-200 p-3 rounded-xl text-xs font-semibold outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-amber-900 uppercase tracking-wider mb-1">
+                        Reward (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        name="reward_info"
+                        value={formData.reward_info}
+                        onChange={handleChange}
+                        placeholder="e.g. $500 reward"
+                        className="w-full bg-white border border-amber-200 p-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* LOCATION / SHELTER DATA BLOCK */}
               {isShelter && (
                 <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-4">
@@ -490,7 +627,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                 </div>
               )}
 
-              {isStray && (
+              {(isStray || isLost) && (
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
                     Last Seen Location *
@@ -503,8 +640,8 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                         value={formData.location}
                         onChange={handleChange}
                         required
-                        placeholder="Cross streets or address..."
-                        className="w-full bg-slate-50 border border-slate-300 p-3 pl-10 rounded-xl text-sm outline-none focus:ring-2 focus:ring-cyan-500"
+                        placeholder={isLost ? "Neighborhood, cross streets, or flyer area..." : "Cross streets or address..."}
+                        className={`w-full bg-slate-50 border border-slate-300 p-3 pl-10 rounded-xl text-sm outline-none focus:ring-2 ${isLost ? 'focus:ring-amber-500' : 'focus:ring-cyan-500'}`}
                       />
                       <MapPin size={18} className="absolute left-3.5 top-3.5 text-slate-400" />
                     </div>
@@ -542,7 +679,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
 
               <div>
                 <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  {isStray ? 'Description / Notes' : 'Biography / Notes'}
+                  {isStray || isLost ? 'Description / Notes' : 'Biography / Notes'}
                 </label>
                 <textarea
                   name="notes"
@@ -550,7 +687,13 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                   onChange={handleChange}
                   required
                   className="w-full bg-slate-50 border border-slate-300 p-3 rounded-xl h-24 outline-none transition-all resize-none text-sm focus:ring-2 focus:ring-slate-400"
-                  placeholder={isStray ? "Collar details, direction headed..." : "Personality, medical needs, ideal foster home..."}
+                  placeholder={
+                    isLost
+                      ? "Collar details, microchip info, shy/friendly, or extra details from the flyer..."
+                      : isStray
+                      ? "Collar details, direction headed..."
+                      : "Personality, medical needs, ideal foster home..."
+                  }
                 ></textarea>
               </div>
 
@@ -562,10 +705,17 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                     ${isShelter ? 'bg-rose-600 hover:bg-rose-700' : ''}
                     ${isRescueIntake ? 'bg-indigo-600 hover:bg-indigo-700' : ''}
                     ${isStray ? 'bg-cyan-600 hover:bg-cyan-700' : ''}
+                    ${isLost ? 'bg-amber-600 hover:bg-amber-700' : ''}
                   `}
                 >
                   {isSubmitting ? <><Loader2 size={20} className="animate-spin" /> Saving...</> : (
-                    isShelter ? 'Publish Shelter Alert' : (isRescueIntake ? 'Add to Roster' : 'Post Sighting')
+                    isLost
+                      ? `Post ${formData.lost_sub_type} Pet Alert`
+                      : isShelter
+                      ? 'Publish Shelter Alert'
+                      : isRescueIntake
+                      ? 'Add to Roster'
+                      : 'Post Sighting'
                   )}
                 </button>
               </div>
@@ -579,11 +729,13 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                 <CheckCircle2 size={48} className="text-emerald-500" />
               </div>
               <h2 className="text-3xl font-black text-slate-800 tracking-tight">
-                {isRescueIntake ? 'Animal Added!' : 'Report Logged!'}
+                {isRescueIntake ? 'Animal Added!' : isLost ? 'Alert Posted!' : 'Report Logged!'}
               </h2>
               <p className="text-slate-600 leading-relaxed max-w-xs mx-auto mb-6">
                 {isRescueIntake
                   ? "They are now visible on your public profile and the discovery feed."
+                  : isLost
+                  ? `This ${formData.lost_sub_type.toLowerCase()} pet alert is now live on the feed so neighbors and rescues in ${formData.location || 'the area'} can keep an eye out.`
                   : `Local verified rescues and network members have been alerted to the ${formData.location || 'area'}. We will notify you if this animal is secured.`
                 }
               </p>

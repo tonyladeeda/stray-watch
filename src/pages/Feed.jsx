@@ -145,6 +145,7 @@ export default function Feed({ onRequireAuth }) {
     if (report.animal?.is_archived) return false;
 
     if (primaryStream === 'Urgent' && report.animal?.record_type !== 'Shelter Urgent') return false;
+    if (primaryStream === 'Lost' && report.animal?.record_type !== 'Lost') return false;
     if (primaryStream === 'Following' && !followedAnimals.has(report.animal_id)) return false;
 
     const a = report.animal || {};
@@ -192,7 +193,7 @@ export default function Feed({ onRequireAuth }) {
           </button>
           <button 
             onClick={() => setPrimaryStream('Urgent')}
-            className={`flex-1 py-2.5 text-xs sm:text-sm font-bold rounded-lg transition-all flex items-center justify-center gap-1.5 ${
+            className={`flex-1 py-2.5 text-xs sm:text-sm font-bold rounded-lg transition-all flex items-center justify-center gap-1 ${
               primaryStream === 'Urgent'
                 ? 'bg-socal-urgent text-white shadow-[0_4px_12px_-2px_rgba(220,38,38,0.55)]'
                 : 'text-socal-urgent hover:bg-socal-urgent-light'
@@ -200,6 +201,16 @@ export default function Feed({ onRequireAuth }) {
           >
             <span className={`w-2 h-2 rounded-full ${primaryStream === 'Urgent' ? 'bg-white animate-pulse' : 'bg-socal-urgent'}`} />
             Urgent
+          </button>
+          <button 
+            onClick={() => setPrimaryStream('Lost')}
+            className={`flex-1 py-2.5 text-xs sm:text-sm font-bold rounded-lg transition-all ${
+              primaryStream === 'Lost'
+                ? 'bg-amber-500 text-white shadow-sm'
+                : 'text-amber-700 hover:bg-amber-50'
+            }`}
+          >
+            Lost
           </button>
           <button 
             onClick={() => {
@@ -275,6 +286,9 @@ export default function Feed({ onRequireAuth }) {
                     const postComments = comments[report.animal_id] || [];
                     const isShowingComments = showComments[report.animal_id];
                     const isUrgent = report.animal?.record_type === 'Shelter Urgent';
+                    const isLost = report.animal?.record_type === 'Lost';
+                    const isStolen = isLost && (report.animal?.lost_sub_type === 'Stolen' || report.animal?.status === 'Stolen');
+                    const isReunited = report.animal?.status === 'Reunited';
                     const deadline = report.animal?.urgent_deadline ? new Date(report.animal.urgent_deadline) : null;
                     const shareUrl = `${window.location.origin}/animal/${report.animal_id}`;
                     
@@ -292,7 +306,11 @@ export default function Feed({ onRequireAuth }) {
                       <React.Fragment key={report.id}>
                         <div
                           className={`bg-white rounded-2xl overflow-hidden shadow-[0_2px_12px_-3px_rgba(17,24,39,0.08)] border relative transition-shadow hover:shadow-md ${
-                            isUrgent ? 'border-red-300 ring-1 ring-red-200/80' : 'border-socal-sand-border/90'
+                            isUrgent
+                              ? 'border-red-300 ring-1 ring-red-200/80'
+                              : isLost && !isReunited
+                              ? 'border-amber-300 ring-1 ring-amber-200/80'
+                              : 'border-socal-sand-border/90'
                           }`}
                         >
                           <Link to={`/animal/${report.animal_id}`} className="block relative">
@@ -339,6 +357,31 @@ export default function Feed({ onRequireAuth }) {
                               </div>
                             )}
 
+                            {/* LOST / STOLEN PET BANNER */}
+                            {isLost && !isReunited && (
+                              <div
+                                className={`absolute bottom-0 left-0 w-full border-t text-white flex justify-between items-center pointer-events-none shadow-lg ${
+                                  isStolen
+                                    ? 'bg-gradient-to-r from-rose-700 via-amber-600 to-rose-700 border-rose-300/40'
+                                    : 'bg-gradient-to-r from-amber-600 via-amber-500 to-orange-500 border-amber-300/40'
+                                } ${viewMode === 'grid' ? 'px-2 py-1.5' : 'px-3.5 py-2.5'}`}
+                              >
+                                <span className={`font-extrabold uppercase tracking-wider flex items-center gap-1.5 ${viewMode === 'grid' ? 'text-[10px]' : 'text-xs'}`}>
+                                  <AlertTriangle size={viewMode === 'grid' ? 11 : 14} strokeWidth={2.5} className="shrink-0" />
+                                  {isStolen ? 'Stolen Pet' : 'Lost Pet'}
+                                </span>
+                                {report.animal?.reward_info ? (
+                                  <span className={`font-extrabold bg-black/25 border border-white/25 rounded-full truncate max-w-[48%] ${viewMode === 'grid' ? 'text-[9px] px-1.5 py-0.5' : 'text-[11px] px-2.5 py-0.5'}`}>
+                                    {report.animal.reward_info}
+                                  </span>
+                                ) : report.animal?.is_flyer_post ? (
+                                  <span className={`font-extrabold bg-black/25 border border-white/25 rounded-full shrink-0 ${viewMode === 'grid' ? 'text-[9px] px-1.5 py-0.5' : 'text-[11px] px-2.5 py-0.5'}`}>
+                                    Street Flyer
+                                  </span>
+                                ) : null}
+                              </div>
+                            )}
+
                             <div className="absolute top-3 right-3 z-10 flex flex-col gap-2">
                               <FollowButton animalId={report.animal_id} session={session} />
                               <ShareButton 
@@ -351,19 +394,28 @@ export default function Feed({ onRequireAuth }) {
                           
                           <div className="p-3.5">
                             <Link to={`/animal/${report.animal_id}`} className="block mb-2">
+                              {isLost && report.animal?.name && (
+                                <p className="font-black text-socal-ink text-base leading-tight mb-1 truncate">
+                                  {report.animal.name}
+                                </p>
+                              )}
                               <div className="flex justify-between items-start gap-2 mb-1.5">
                                 <p className="font-bold text-socal-ink text-sm flex items-center gap-1.5 min-w-0">
                                   {isUrgent && !report.latitude ? (
                                     <Building size={14} className="text-socal-urgent shrink-0" />
                                   ) : (
-                                    <MapPin size={14} className="text-socal-orange shrink-0" />
+                                    <MapPin size={14} className={isLost ? 'text-amber-600 shrink-0' : 'text-socal-orange shrink-0'} />
                                   )}
                                   <span className="truncate">{report.location}</span>
                                 </p>
                                 <span
                                   className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full shrink-0 ${
-                                    isUrgent
+                                    isReunited
+                                      ? 'bg-emerald-600 text-white shadow-sm'
+                                      : isUrgent || isStolen
                                       ? 'bg-socal-urgent text-white shadow-sm'
+                                      : isLost
+                                      ? 'bg-amber-500 text-white shadow-sm'
                                       : 'bg-socal-orange-light text-socal-orange-dark border border-socal-orange/25'
                                   }`}
                                 >

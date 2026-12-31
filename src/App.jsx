@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom';
-import { Camera, Plus, Clock, X, Heart, Shield } from 'lucide-react';
+import { Camera, Plus, Clock, X, Heart, Shield, AlertTriangle } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import Auth from './Auth';
 import Header from './components/Header';
@@ -310,6 +310,15 @@ export default function App() {
                     </div>
                   </button>
                 )}
+                <button
+                  onClick={() => openReportModal('Lost')}
+                  className="flex items-center gap-3 bg-white hover:bg-amber-50 text-socal-ink font-bold py-3 pl-5 pr-3.5 rounded-full shadow-xl border border-amber-300 transition-all"
+                >
+                  Report Lost / Stolen Pet
+                  <div className="bg-amber-500 text-white p-2 rounded-full shadow-sm">
+                    <AlertTriangle size={16} />
+                  </div>
+                </button>
                 <button
                   onClick={() => openReportModal('Shelter Urgent')}
                   className="flex items-center gap-3 bg-white hover:bg-socal-urgent-light text-socal-ink font-bold py-3 pl-5 pr-3.5 rounded-full shadow-xl border border-red-200 transition-all"

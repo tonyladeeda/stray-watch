@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { 
   ArrowLeft, Edit2, Check, X, AlertTriangle, 
-  ShieldAlert, Clock, Mail, 
+  ShieldAlert, Clock, Mail, Phone, Award,
   ArrowRightLeft, Hand, Archive, Image as ImageIcon, Heart, 
   FileText, Upload, Settings, Home, ShieldCheck, Activity, PlusCircle, Trash2
 } from 'lucide-react';
@@ -13,7 +13,11 @@ import ShareButton from '../components/ShareButton';
 import DonationPanel from '../components/DonationPanel'; 
 import { SHELTER_DIRECTORY } from '../shelterData';
 
-const STATUS_OPTIONS = ['Spotted', 'Rescued', 'In-care', 'Fostered', 'Adopted', 'Deceased', 'Euthanized'];
+const STATUS_OPTIONS = [
+  'Spotted', 'Lost', 'Stolen', 'Reunited',
+  'Rescued', 'In-care', 'Fostered', 'Adopted',
+  'Deceased', 'Euthanized'
+];
 
 export default function AnimalProfile() {
   const { id } = useParams();
@@ -374,6 +378,9 @@ export default function AnimalProfile() {
   const canManageCareFund = (isCurrentHandler && isVerifiedRescue) || isAnimalsRescueMember;
   const canManageAnimal = isCurrentHandler || isAnimalsRescueMember;
   const isUrgent = animal.record_type === 'Shelter Urgent';
+  const isLost = animal.record_type === 'Lost';
+  const isStolen = isLost && (animal.lost_sub_type === 'Stolen' || animal.status === 'Stolen');
+  const contactIsEmail = Boolean(animal.owner_contact && animal.owner_contact.includes('@'));
   
   const originalSighting = sightings.length > 0 ? sightings[sightings.length - 1] : null;
   const shelterDetails = isUrgent && originalSighting ? SHELTER_DIRECTORY.find(s => s.name === originalSighting.location) : null;
@@ -399,9 +406,11 @@ export default function AnimalProfile() {
   ];
 
   const shareUrl = `${window.location.origin}/animal/${animal.id}`;
-  const shareTitle = `${isUrgent ? 'URGENT: ' : ''}${displayName} - SoCalStrays`;
+  const shareTitle = `${isUrgent ? 'URGENT: ' : isLost ? (isStolen ? 'STOLEN: ' : 'LOST: ') : ''}${displayName} - SoCalStrays`;
   const shareText = isUrgent 
     ? `Needs an exit from ${animal.location || 'the shelter'}. Check their profile on SoCalStrays.` 
+    : isLost
+    ? `${isStolen ? 'Stolen' : 'Lost'} pet last seen near ${animal.location || originalSighting?.location || 'Southern California'}. Please share to help bring them home!`
     : `Spotted near ${originalSighting?.location || 'Southern California'}. Track their rescue journey on SoCalStrays.`;
 
   return (
@@ -492,6 +501,75 @@ export default function AnimalProfile() {
             ) : <span className="inline-block mt-2 px-3 py-1 bg-socal-orange-light text-socal-orange-dark font-bold rounded-full text-sm shadow-sm border border-socal-orange/30">{animal.status}</span>}
           </div>
         </div>
+
+        {/* --- LOST / STOLEN PET ALERT CARD --- */}
+        {isLost && (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl overflow-hidden shadow-sm">
+            <div className={`px-4 py-2.5 text-white flex items-center justify-between ${
+              isStolen
+                ? 'bg-gradient-to-r from-rose-700 via-amber-600 to-rose-700'
+                : 'bg-gradient-to-r from-amber-600 via-amber-500 to-orange-500'
+            }`}>
+              <h3 className="font-extrabold text-xs uppercase tracking-wider flex items-center gap-2">
+                <AlertTriangle size={14} strokeWidth={2.5} />
+                {isStolen ? 'Stolen Pet Alert' : 'Lost Pet Alert'}
+              </h3>
+              {animal.is_flyer_post && (
+                <span className="text-[10px] font-extrabold uppercase tracking-wider bg-black/25 px-2.5 py-0.5 rounded-full">
+                  Street Flyer
+                </span>
+              )}
+            </div>
+
+            <div className="p-4 space-y-3 text-sm">
+              {animal.is_flyer_post && (
+                <p className="text-xs font-medium text-amber-900 bg-white/80 border border-amber-200 rounded-lg p-2.5">
+                  Shared from a community street flyer. If you spot this pet, please reach out directly using the contact info below.
+                </p>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="text-amber-800/80 text-[10px] font-extrabold uppercase tracking-wider block mb-0.5">
+                    Last Seen
+                  </span>
+                  <span className="font-bold text-socal-ink flex items-center gap-1 text-xs">
+                    <Clock size={13} className="text-amber-600 shrink-0" />
+                    {animal.last_seen_at
+                      ? new Date(animal.last_seen_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+                      : (animal.location || 'See notes')}
+                  </span>
+                </div>
+
+                {animal.reward_info && (
+                  <div>
+                    <span className="text-amber-800/80 text-[10px] font-extrabold uppercase tracking-wider block mb-0.5">
+                      Reward
+                    </span>
+                    <span className="font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1 text-xs">
+                      <Award size={12} /> {animal.reward_info}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {animal.owner_contact && (
+                <div className="pt-2 border-t border-amber-200/80">
+                  <span className="text-amber-800/80 text-[10px] font-extrabold uppercase tracking-wider block mb-1.5">
+                    {animal.is_flyer_post ? 'Flyer Contact' : 'Owner Contact'}
+                  </span>
+                  <a
+                    href={contactIsEmail ? `mailto:${animal.owner_contact}` : `tel:${animal.owner_contact.replace(/[^+\d]/g, '')}`}
+                    className="w-full bg-amber-600 hover:bg-amber-700 text-white font-extrabold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 text-sm shadow-sm transition-colors"
+                  >
+                    {contactIsEmail ? <Mail size={16} /> : <Phone size={16} />}
+                    {animal.owner_contact}
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* --- HANDLER & RESCUE DETAILS --- */}
         {rescue && (
