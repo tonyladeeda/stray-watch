@@ -28,6 +28,24 @@ const INITIAL_FORM_DATA = {
   reward_info: ''
 };
 
+const formatContactInput = (value) => {
+  // If the user is typing an email (contains letters or @), don't reformat
+  if (/[a-zA-Z@]/.test(value)) return value;
+
+  const digits = value.replace(/\D/g, '').slice(0, 10);
+  if (digits.length === 0) return '';
+  if (digits.length <= 3) return `(${digits}`;
+  if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+};
+
+const normalizeReward = (value) => {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\d/.test(trimmed)) return `$${trimmed}`;
+  return trimmed;
+};
+
 export default function ReportModal({ isOpen, onClose, reportType, rescueId = null, onSuccess }) {
   const [session, setSession] = useState(null);
   const [resolvedRescueId, setResolvedRescueId] = useState(rescueId);
@@ -90,7 +108,12 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
     const { name, value, type, checked } = e.target;
     setFormData((prev) => ({
       ...prev,
-      [name]: type === 'checkbox' ? checked : value
+      [name]:
+        type === 'checkbox'
+          ? checked
+          : name === 'owner_contact'
+          ? formatContactInput(value)
+          : value
     }));
   };
 
@@ -193,7 +216,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
         last_seen_at: isLost && formData.last_seen_at ? new Date(formData.last_seen_at).toISOString() : null,
         owner_contact: isLost ? (formData.owner_contact || null) : null,
         is_flyer_post: isLost ? formData.is_flyer_post : false,
-        reward_info: isLost ? (formData.reward_info || null) : null
+        reward_info: isLost ? normalizeReward(formData.reward_info) : null
       };
 
       const { data: animalData, error: animalError } = await supabase
@@ -546,7 +569,7 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                         value={formData.owner_contact}
                         onChange={handleChange}
                         required
-                        placeholder="e.g. (310) 555-0199 or name@email.com"
+                        placeholder="(310) 555-0199 or name@email.com"
                         className="w-full bg-white border border-amber-300 p-3 pl-10 rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-500"
                       />
                       <Phone size={16} className="absolute left-3.5 top-3.5 text-amber-500" />
@@ -570,14 +593,17 @@ export default function ReportModal({ isOpen, onClose, reportType, rescueId = nu
                       <label className="block text-xs font-bold text-amber-900 uppercase tracking-wider mb-1">
                         Reward (Optional)
                       </label>
-                      <input
-                        type="text"
-                        name="reward_info"
-                        value={formData.reward_info}
-                        onChange={handleChange}
-                        placeholder="e.g. $500 reward"
-                        className="w-full bg-white border border-amber-200 p-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-500"
-                      />
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-3 text-amber-600 font-bold text-sm">$</span>
+                        <input
+                          type="text"
+                          name="reward_info"
+                          value={formData.reward_info}
+                          onChange={handleChange}
+                          placeholder="500"
+                          className="w-full bg-white border border-amber-200 p-3 pl-7 rounded-xl text-sm outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>

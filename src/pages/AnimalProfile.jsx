@@ -381,6 +381,9 @@ export default function AnimalProfile() {
   const isLost = animal.record_type === 'Lost';
   const isStolen = isLost && (animal.lost_sub_type === 'Stolen' || animal.status === 'Stolen');
   const contactIsEmail = Boolean(animal.owner_contact && animal.owner_contact.includes('@'));
+  const formattedReward = animal.reward_info
+    ? (/^\d/.test(animal.reward_info.trim()) ? `$${animal.reward_info.trim()}` : animal.reward_info.trim())
+    : null;
   
   const originalSighting = sightings.length > 0 ? sightings[sightings.length - 1] : null;
   const shelterDetails = isUrgent && originalSighting ? SHELTER_DIRECTORY.find(s => s.name === originalSighting.location) : null;
@@ -541,13 +544,13 @@ export default function AnimalProfile() {
                   </span>
                 </div>
 
-                {animal.reward_info && (
+                {formattedReward && (
                   <div>
                     <span className="text-amber-800/80 text-[10px] font-extrabold uppercase tracking-wider block mb-0.5">
                       Reward
                     </span>
                     <span className="font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1 text-xs">
-                      <Award size={12} /> {animal.reward_info}
+                      <Award size={12} /> {formattedReward}
                     </span>
                   </div>
                 )}
@@ -807,9 +810,15 @@ export default function AnimalProfile() {
           </div>
         )}
 
-        {/* --- HANDLER CLAIM CARD --- */}
+        {/* --- HANDLER / FINDER CLAIM CARD --- */}
         <div className="bg-white rounded-xl shadow-sm border border-socal-sand-border p-4 mt-6">
-          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Current Handler</p>
+          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
+            {isLost
+              ? animal.handler_email
+                ? 'Currently Safe With'
+                : 'Found / Holding This Pet?'
+              : 'Current Handler'}
+          </p>
           {animal.handler_email ? (
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
@@ -817,17 +826,40 @@ export default function AnimalProfile() {
                   <Mail size={16} className="text-socal-orange shrink-0" />
                   <a href={`mailto:${animal.handler_email}`} className="font-semibold text-socal-orange-dark hover:underline truncate">{animal.handler_email}</a>
                 </div>
-                {isCurrentHandler && !isTransferring && <button onClick={() => setIsTransferring(true)} className="flex items-center gap-1 text-xs font-bold text-socal-plum hover:text-socal-plum-dark bg-socal-plum-light px-2.5 py-1 rounded-md shrink-0"><ArrowRightLeft size={12} /> Transfer</button>}
+                {isCurrentHandler && !isTransferring && (
+                  <button onClick={() => setIsTransferring(true)} className="flex items-center gap-1 text-xs font-bold text-socal-plum hover:text-socal-plum-dark bg-socal-plum-light px-2.5 py-1 rounded-md shrink-0">
+                    <ArrowRightLeft size={12} /> Transfer
+                  </button>
+                )}
               </div>
               {isTransferring && (
                 <div className="flex gap-2">
-                  <input type="email" value={transferEmail} onChange={(e) => setTransferEmail(e.target.value)} placeholder="New handler's email..." className="flex-1 border border-socal-sand-border bg-socal-sand/50 p-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-socal-orange" />
+                  <input type="email" value={transferEmail} onChange={(e) => setTransferEmail(e.target.value)} placeholder={isLost ? "New holder's email..." : "New handler's email..."} className="flex-1 border border-socal-sand-border bg-socal-sand/50 p-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-socal-orange" />
                   <button onClick={handleTransfer} disabled={isUpdating} className="bg-socal-orange hover:bg-socal-orange-dark text-white px-3 py-2 rounded-lg text-sm font-bold">Save</button>
                   <button onClick={() => setIsTransferring(false)} className="bg-socal-sand text-slate-600 px-3 py-2 rounded-lg text-sm font-bold">Cancel</button>
                 </div>
               )}
             </div>
-          ) : session ? <button onClick={handleClaim} disabled={isUpdating} className="flex items-center justify-center gap-2 text-sm font-bold text-socal-orange-dark bg-socal-orange-light hover:bg-socal-orange hover:text-white transition-colors px-3 py-2.5 rounded-lg w-full border border-socal-orange/30"><Hand size={16} /> Claim as Handler</button> : <p className="text-sm text-slate-500 italic">No handler assigned yet.</p>}
+          ) : session ? (
+            <div className="space-y-2">
+              {isLost && (
+                <p className="text-xs text-slate-500">
+                  Have this pet safe and waiting for the owner to pick them up? Claim here so the owner and community know who to reach.
+                </p>
+              )}
+              <button
+                onClick={handleClaim}
+                disabled={isUpdating}
+                className="flex items-center justify-center gap-2 text-sm font-bold text-socal-orange-dark bg-socal-orange-light hover:bg-socal-orange hover:text-white transition-colors px-3 py-2.5 rounded-lg w-full border border-socal-orange/30"
+              >
+                <Hand size={16} /> {isLost ? 'I Found & Secured This Pet' : 'Claim as Handler'}
+              </button>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500 italic">
+              {isLost ? 'No one has reported holding this pet yet.' : 'No handler assigned yet.'}
+            </p>
+          )}
         </div>
 
         {/* --- ABUSE TRIGGER --- */}
