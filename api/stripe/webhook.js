@@ -3,11 +3,22 @@ dotenv.config({ path: '.env.local', override: true });
 import { getStripe, extractStripeAccountState } from '../_lib/stripe.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 
-function jsonResponse(payload, status = 200) {
-  return new Response(JSON.stringify(payload), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
+// Required in Vercel so we receive the unmodified raw bytes for Stripe signature verification
+export const config = {
+  api: {
+    bodyParser: false,
+  },
+};
+
+async function readRawBody(req) {
+  if (Buffer.isBuffer(req.body)) return req.body;
+  if (typeof req.body === 'string') return Buffer.from(req.body, 'utf8');
+
+  const chunks = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 function getId(value) {
@@ -246,6 +257,7 @@ async function handlePayoutFailed(stripe, supabase, payout, connectedAccountId) 
       })
       .eq('stripe_account_id', connectedAccountId);
 
+    // Refresh latest v2 requirements so the rescue's notification banner prompts remediation
     try {
       await syncConnectedAccount(stripe, supabase, connectedAccountId);
     } catch (syncErr) {
@@ -254,41 +266,50 @@ async function handlePayoutFailed(stripe, supabase, payout, connectedAccountId) 
   }
 }
 
-export async function POST(request) {
-  const sig = request.headers.get('stripe-signature');
-  if (!sig) {
-    console.error('[webhook] 400: Missing Stripe-Signature header.');
-    return jsonResponse({ error: 'Missing Stripe-Signature header.' }, 400);
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const snapshotSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  const sig = req.headers['stripe-signature'];
+  if (!sig) {
+    console.error('[webhook] 400: Missing Stripe-Signature header.');
+    return res.status(400).json({ error: 'Missing Stripe-Signature header.' });
+  }
+
+  const snapshotSecrets = [
+    process.env.STRIPE_WEBHOOK_SECRET,
+    process.env.STRIPE_PLATFORM_WEBHOOK_SECRET,
+  ].filter(Boolean);
   const thinSecret = process.env.STRIPE_THIN_WEBHOOK_SECRET || process.env.STRIPE_WEBHOOK_SECRET;
 
-  if (!snapshotSecret && !thinSecret) {
-    console.error('[webhook] Missing STRIPE_WEBHOOK_SECRET / STRIPE_THIN_WEBHOOK_SECRET.');
-    return jsonResponse({ error: 'Webhook signing secret is not configured.' }, 500);
+  // Fail closed if signing secrets are missing
+  if (snapshotSecrets.length === 0 && !thinSecret) {
+    console.error('[webhook] Missing webhook signing secrets.');
+    return res.status(500).json({ error: 'Webhook signing secret is not configured.' });
   }
 
   let rawBody;
   try {
-    rawBody = await request.text();
+    rawBody = await readRawBody(req);
   } catch (err) {
     console.error('[webhook] 400: Failed to read raw request body:', err);
-    return jsonResponse({ error: 'Unable to read request body.' }, 400);
+    return res.status(400).json({ error: 'Unable to read request body.' });
   }
 
-  if (!rawBody) {
-    console.error('[webhook] 400: Raw body is empty.');
-    return jsonResponse({ error: 'Empty request body.' }, 400);
+  if (!rawBody || rawBody.length === 0) {
+    console.error('[webhook] 400: Raw body is empty. req.body type:', typeof req.body);
+    return res.status(400).json({ error: 'Empty request body.' });
   }
 
+  // Peek at payload shape strictly to pick v2 thin vs v1 snapshot verification
   let isThinPayload = false;
   try {
-    const parsedPreview = JSON.parse(rawBody);
+    const parsedPreview = JSON.parse(rawBody.toString('utf8'));
     isThinPayload = parsedPreview?.object === 'v2.core.event_notification';
   } catch {
     console.error('[webhook] 400: Invalid JSON payload.');
-    return jsonResponse({ error: 'Invalid JSON payload.' }, 400);
+    return res.status(400).json({ error: 'Invalid JSON payload.' });
   }
 
   const stripe = getStripe();
@@ -304,25 +325,40 @@ export async function POST(request) {
     if (isThinPayload) {
       if (!thinSecret) {
         console.error('[webhook] Missing STRIPE_THIN_WEBHOOK_SECRET for thin event.');
-        return jsonResponse({ error: 'Thin webhook secret not configured.' }, 500);
+        return res.status(500).json({ error: 'Thin webhook secret not configured.' });
       }
       verifiedEventNotification = stripe.parseEventNotification(rawBody, sig, thinSecret);
       eventId = verifiedEventNotification.id;
       eventType = verifiedEventNotification.type;
       accountId = verifiedEventNotification.related_object?.id || null;
     } else {
-      if (!snapshotSecret) {
-        console.error('[webhook] Missing STRIPE_WEBHOOK_SECRET for snapshot event.');
-        return jsonResponse({ error: 'Snapshot webhook secret not configured.' }, 500);
+      if (snapshotSecrets.length === 0) {
+        console.error('[webhook] Missing snapshot webhook secret.');
+        return res.status(500).json({ error: 'Snapshot webhook secret not configured.' });
       }
-      verifiedSnapshotEvent = stripe.webhooks.constructEvent(rawBody, sig, snapshotSecret);
+
+      let lastSigError = null;
+      for (const secret of snapshotSecrets) {
+        try {
+          verifiedSnapshotEvent = stripe.webhooks.constructEvent(rawBody, sig, secret);
+          lastSigError = null;
+          break;
+        } catch (err) {
+          lastSigError = err;
+        }
+      }
+
+      if (!verifiedSnapshotEvent) {
+        throw lastSigError || new Error('Signature verification failed.');
+      }
+
       eventId = verifiedSnapshotEvent.id;
       eventType = verifiedSnapshotEvent.type;
       accountId = verifiedSnapshotEvent.account || null;
     }
   } catch (err) {
     console.error('[webhook] 400: Signature verification failed:', err.message);
-    return jsonResponse({ error: `Webhook signature verification failed: ${err.message}` }, 400);
+    return res.status(400).json({ error: `Webhook signature verification failed: ${err.message}` });
   }
 
   // Idempotency lock: claim this Stripe event ID before running side effects
@@ -336,10 +372,10 @@ export async function POST(request) {
 
   if (idempotencyError) {
     if (idempotencyError.code === '23505') {
-      return jsonResponse({ received: true, duplicate: true }, 200);
+      return res.status(200).json({ received: true, duplicate: true });
     }
     console.error('[webhook] Idempotency log insert failed:', idempotencyError);
-    return jsonResponse({ error: 'Failed to record webhook event.' }, 500);
+    return res.status(500).json({ error: 'Failed to record webhook event.' });
   }
 
   try {
@@ -371,10 +407,11 @@ export async function POST(request) {
       }
     }
 
-    return jsonResponse({ received: true }, 200);
+    return res.status(200).json({ received: true });
   } catch (err) {
+    // Release idempotency lock so Stripe's retry can reprocess after transient errors
     await supabase.from('stripe_webhook_events').delete().eq('event_id', eventId);
     console.error(`[webhook] Error processing ${eventType} (${eventId}):`, err);
-    return jsonResponse({ error: 'Webhook processing failed.' }, 500);
+    return res.status(500).json({ error: 'Webhook processing failed.' });
   }
 }
