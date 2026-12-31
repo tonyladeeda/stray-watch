@@ -3,7 +3,7 @@ import { supabase } from '../supabaseClient';
 import {
   ShieldCheck, Building, Heart, Users, Check, X, AlertTriangle,
   Home, Megaphone, Plus, Trash2, Eye, EyeOff, ShieldAlert, LogOut, UserPlus,
-  Mail, Download, Copy, Search
+  Mail, Download, Copy, Search, ClipboardList
 } from 'lucide-react';
 
 export default function AdminPortal() {
@@ -11,7 +11,7 @@ export default function AdminPortal() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Main CMS Section: 'applications' | 'ads' | 'reports' | 'team' | 'waitlist'
+  // Main CMS Section: 'applications' | 'ads' | 'reports' | 'waitlist' | 'surveys' | 'team'
   const [section, setSection] = useState('applications');
 
   // Applications sub-state
@@ -46,6 +46,11 @@ export default function AdminPortal() {
   const [waitlistSearch, setWaitlistSearch] = useState('');
   const [copiedId, setCopiedId] = useState(null);
 
+  // Surveys state
+  const [surveys, setSurveys] = useState([]);
+  const [surveyRoleFilter, setSurveyRoleFilter] = useState('all');
+  const [surveyOptInOnly, setSurveyOptInOnly] = useState(false);
+
   useEffect(() => {
     checkAdminAccess();
   }, []);
@@ -79,13 +84,14 @@ export default function AdminPortal() {
 
   const fetchAllCmsData = async () => {
     setLoading(true);
-    const [rescues, fosters, feedAds, reports, admins, signups] = await Promise.all([
+    const [rescues, fosters, feedAds, reports, admins, signups, surveyRes] = await Promise.all([
       supabase.from('rescue_partners').select('*').order('created_at', { ascending: false }),
       supabase.from('foster_applications').select('*').order('created_at', { ascending: false }),
       supabase.from('feed_ads').select('*').order('created_at', { ascending: false }),
       supabase.from('abuse_reports').select('*, animals(name, status)').order('created_at', { ascending: false }),
       supabase.from('admin_users').select('*').order('created_at', { ascending: true }),
-      supabase.from('waitlist_signups').select('*').order('created_at', { ascending: false })
+      supabase.from('waitlist_signups').select('*').order('created_at', { ascending: false }),
+      supabase.from('community_surveys').select('*').order('created_at', { ascending: false })
     ]);
 
     if (rescues.data) setRescueApps(rescues.data);
@@ -94,6 +100,7 @@ export default function AdminPortal() {
     if (reports.data) setAbuseReports(reports.data);
     if (admins.data) setAdminUsers(admins.data);
     if (signups.data) setWaitlist(signups.data);
+    if (surveyRes.data) setSurveys(surveyRes.data);
 
     setLoading(false);
   };
@@ -272,6 +279,74 @@ export default function AdminPortal() {
     URL.revokeObjectURL(url);
   };
 
+  // --- SURVEYS ---
+  const filteredSurveys = surveys.filter((entry) => {
+    const matchesRole =
+      surveyRoleFilter === 'all' || (entry.roles || []).includes(surveyRoleFilter);
+    const matchesOptIn = !surveyOptInOnly || entry.wants_updates;
+    return matchesRole && matchesOptIn;
+  });
+
+  const surveyOptInCount = surveys.filter((s) => s.wants_updates).length;
+
+  const topChallenges = Object.entries(
+    filteredSurveys.reduce((acc, s) => {
+      (s.challenges || []).forEach((c) => {
+        acc[c] = (acc[c] || 0) + 1;
+      });
+      return acc;
+    }, {})
+  )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5);
+
+  const handleDeleteSurvey = async (id) => {
+    if (!window.confirm('Delete this survey response?')) return;
+    const { error } = await supabase.from('community_surveys').delete().eq('id', id);
+    if (!error) {
+      setSurveys(surveys.filter((item) => item.id !== id));
+    } else {
+      alert(`Failed to delete survey: ${error.message}`);
+    }
+  };
+
+  const handleExportSurveysCsv = () => {
+    if (filteredSurveys.length === 0) return;
+
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'Roles',
+      'Challenges',
+      'Open Feedback',
+      'Early Access Opt-In',
+      'Email',
+      'Phone',
+      'Social Handle',
+      'Submitted At',
+    ];
+    const rows = filteredSurveys.map((s) => [
+      escapeCsv((s.roles || []).join('; ')),
+      escapeCsv((s.challenges || []).join('; ')),
+      escapeCsv(s.open_feedback || ''),
+      escapeCsv(s.wants_updates ? 'Yes' : 'No'),
+      escapeCsv(s.email || ''),
+      escapeCsv(s.phone || ''),
+      escapeCsv(s.social_handle || ''),
+      escapeCsv(s.created_at ? new Date(s.created_at).toISOString() : ''),
+    ]);
+
+    const csvContent = [headers.map(escapeCsv).join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `socalstrays-surveys-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   if (loading) {
     return <div className="p-8 text-center mt-10 font-bold text-slate-500">Loading SoCalStrays CMS...</div>;
   }
@@ -335,12 +410,13 @@ export default function AdminPortal() {
         </div>
 
         {/* Top-Level CMS Navigation */}
-        <div className="grid grid-cols-5 gap-1 bg-white/10 p-1 rounded-xl">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 bg-white/10 p-1 rounded-xl">
           {[
             { id: 'applications', label: 'Queues', icon: Building },
             { id: 'ads', label: 'Feed Ads', icon: Megaphone },
             { id: 'reports', label: 'Reports', icon: ShieldAlert },
             { id: 'waitlist', label: `Waitlist (${waitlist.length})`, icon: Mail },
+            { id: 'surveys', label: `Surveys (${surveys.length})`, icon: ClipboardList },
             { id: 'team', label: 'Admins', icon: Users }
           ].map(({ id, label, icon: Icon }) => (
             <button
@@ -734,7 +810,146 @@ export default function AdminPortal() {
           </div>
         )}
 
-        {/* ================= SECTION 5: ADMIN TEAM ================= */}
+        {/* ================= SECTION 5: COMMUNITY SURVEYS ================= */}
+        {section === 'surveys' && (
+          <div className="space-y-4">
+            {/* Summary Stats */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="bg-white p-3.5 rounded-xl border border-socal-sand-border shadow-sm">
+                <span className="block text-[10px] font-bold text-slate-400 uppercase">Total Responses</span>
+                <span className="text-2xl font-black text-socal-ink">{surveys.length}</span>
+              </div>
+              <div className="bg-white p-3.5 rounded-xl border border-socal-sand-border shadow-sm">
+                <span className="block text-[10px] font-bold text-slate-400 uppercase">Early Access Opt-Ins</span>
+                <span className="text-2xl font-black text-socal-orange">{surveyOptInCount}</span>
+              </div>
+              <div className="col-span-2 sm:col-span-1 flex items-center">
+                <button
+                  onClick={handleExportSurveysCsv}
+                  disabled={filteredSurveys.length === 0}
+                  className="w-full h-full bg-socal-ink hover:bg-socal-plum disabled:opacity-40 text-white font-bold text-xs py-3 px-4 rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+                >
+                  <Download size={14} /> Export CSV ({filteredSurveys.length})
+                </button>
+              </div>
+            </div>
+
+            {/* Top Challenges Breakdown */}
+            {topChallenges.length > 0 && (
+              <div className="bg-white p-4 rounded-xl border border-socal-sand-border shadow-sm space-y-2">
+                <h3 className="text-xs font-black text-socal-ink uppercase tracking-wider">Top Reported Challenges</h3>
+                <div className="space-y-1.5">
+                  {topChallenges.map(([challenge, count]) => (
+                    <div key={challenge} className="flex items-center justify-between gap-3 text-xs">
+                      <span className="text-slate-700 truncate">{challenge}</span>
+                      <span className="bg-socal-plum-light text-socal-plum font-black px-2 py-0.5 rounded-full shrink-0">
+                        {count}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Filters */}
+            <div className="bg-white p-3 rounded-xl border border-socal-sand-border shadow-sm flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {['all', 'foster', 'rescue', 'volunteer', 'advocate', 'spotter', 'other'].map((role) => (
+                  <button
+                    key={role}
+                    onClick={() => setSurveyRoleFilter(role)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize transition-colors ${
+                      surveyRoleFilter === role
+                        ? 'bg-socal-ink text-white'
+                        : 'bg-socal-sand text-slate-600 hover:text-socal-ink'
+                    }`}
+                  >
+                    {role}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold text-socal-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={surveyOptInOnly}
+                  onChange={(e) => setSurveyOptInOnly(e.target.checked)}
+                  className="h-4 w-4 accent-socal-orange rounded"
+                />
+                Opted-in for Early Access only
+              </label>
+            </div>
+
+            {/* Responses List */}
+            {filteredSurveys.length === 0 ? (
+              <div className="bg-white p-8 rounded-xl text-center border border-socal-sand-border shadow-sm">
+                <ClipboardList size={24} className="mx-auto text-slate-300 mb-2" />
+                <p className="text-slate-500 font-bold text-sm">No survey responses match these filters.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredSurveys.map((entry) => (
+                  <div key={entry.id} className="bg-white rounded-xl border border-socal-sand-border shadow-sm p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(entry.roles || []).map((role) => (
+                          <span
+                            key={role}
+                            className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-socal-orange-light text-socal-orange-dark"
+                          >
+                            {role}
+                          </span>
+                        ))}
+                        {entry.wants_updates && (
+                          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            Early Access Opt-In
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] text-slate-400">
+                          {entry.created_at ? new Date(entry.created_at).toLocaleDateString() : ''}
+                        </span>
+                        <button
+                          onClick={() => handleDeleteSurvey(entry.id)}
+                          title="Delete response"
+                          className="p-1.5 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {entry.challenges?.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {entry.challenges.map((c) => (
+                          <span key={c} className="text-[11px] bg-socal-sand text-slate-700 px-2 py-1 rounded-md border border-socal-sand-border">
+                            {c}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {entry.open_feedback && (
+                      <p className="text-sm text-socal-ink bg-socal-sand/50 p-3 rounded-lg border border-socal-sand-border whitespace-pre-wrap">
+                        {entry.open_feedback}
+                      </p>
+                    )}
+
+                    {entry.wants_updates && (entry.email || entry.phone || entry.social_handle) && (
+                      <div className="flex flex-wrap gap-3 pt-1 text-xs font-semibold text-socal-plum border-t border-socal-sand-border/60">
+                        {entry.email && <span>Email: {entry.email}</span>}
+                        {entry.phone && <span>Phone: {entry.phone}</span>}
+                        {entry.social_handle && <span>Social: {entry.social_handle}</span>}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ================= SECTION 6: ADMIN TEAM ================= */}
         {section === 'team' && (
           <div className="space-y-4">
             <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
