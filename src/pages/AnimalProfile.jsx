@@ -65,7 +65,7 @@ export default function AnimalProfile() {
 
   // Triggers the Foster Match Query whenever 'Foster Needed' is activated
   useEffect(() => {
-    if (session?.user?.id === animal?.handler_id && isVerifiedRescue && animal?.available_for_foster) {
+    if (session?.user?.id === animal?.handler_id && isVerifiedRescue && animal?.available_for_foster && animal?.record_type !== 'Lost') {
       const fetchFosters = async () => {
         const { data } = await supabase
           .from('directory_profiles')
@@ -77,7 +77,7 @@ export default function AnimalProfile() {
       };
       fetchFosters();
     }
-  }, [session?.user?.id, isVerifiedRescue, animal?.available_for_foster, animal?.handler_id]);
+  }, [session?.user?.id, isVerifiedRescue, animal?.available_for_foster, animal?.handler_id, animal?.record_type]);
 
   const fetchAnimalData = async (currentSession) => {
     setLoading(true);
@@ -597,7 +597,7 @@ export default function AnimalProfile() {
         )}
 
         {/* --- PLACEMENT CTAs (Public) --- */}
-        {!isCurrentHandler && (animal.available_for_foster || animal.available_for_adoption) && (
+        {!isCurrentHandler && !isLost && (animal.available_for_foster || animal.available_for_adoption) && (
           <div className="bg-white border border-socal-sand-border rounded-2xl p-5 shadow-sm space-y-3">
             <h3 className="font-bold text-socal-ink text-sm mb-2 border-b border-socal-sand-border/70 pb-2">Placement Opportunities</h3>
             {animal.available_for_foster && (
@@ -734,31 +734,35 @@ export default function AnimalProfile() {
         {canManageAnimal && (
           <div className="bg-socal-ink rounded-2xl p-5 shadow-sm text-white mt-6">
             <h3 className="font-bold flex items-center gap-2 border-b border-white/15 pb-3 mb-4 text-sm">
-              <Settings size={16} className="text-socal-orange" /> Placement & Record Controls
+              <Settings size={16} className="text-socal-orange" /> {isLost ? 'Record Controls' : 'Placement & Record Controls'}
             </h3>
             <div className="space-y-4">
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <span className="block text-sm font-bold">Available for Foster</span>
-                  <span className="block text-xs text-slate-300">Enable foster application button</span>
-                </div>
-                <div className={`w-12 h-6 rounded-full transition-colors relative ${animal.available_for_foster ? 'bg-socal-orange' : 'bg-white/20'}`}>
-                  <input type="checkbox" className="hidden" checked={animal.available_for_foster} onChange={() => handleToggle('available_for_foster', animal.available_for_foster)} />
-                  <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-transform ${animal.available_for_foster ? 'translate-x-7' : 'translate-x-1'}`}></div>
-                </div>
-              </label>
-              <label className="flex items-center justify-between cursor-pointer">
-                <div>
-                  <span className="block text-sm font-bold">Available for Adoption</span>
-                  <span className="block text-xs text-slate-300">Enable adoption application button</span>
-                </div>
-                <div className={`w-12 h-6 rounded-full transition-colors relative ${animal.available_for_adoption ? 'bg-socal-plum' : 'bg-white/20'}`}>
-                  <input type="checkbox" className="hidden" checked={animal.available_for_adoption} onChange={() => handleToggle('available_for_adoption', animal.available_for_adoption)} />
-                  <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-transform ${animal.available_for_adoption ? 'translate-x-7' : 'translate-x-1'}`}></div>
-                </div>
-              </label>
+              {!isLost && (
+                <>
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div>
+                      <span className="block text-sm font-bold">Available for Foster</span>
+                      <span className="block text-xs text-slate-300">Enable foster application button</span>
+                    </div>
+                    <div className={`w-12 h-6 rounded-full transition-colors relative ${animal.available_for_foster ? 'bg-socal-orange' : 'bg-white/20'}`}>
+                      <input type="checkbox" className="hidden" checked={animal.available_for_foster} onChange={() => handleToggle('available_for_foster', animal.available_for_foster)} />
+                      <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-transform ${animal.available_for_foster ? 'translate-x-7' : 'translate-x-1'}`}></div>
+                    </div>
+                  </label>
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <div>
+                      <span className="block text-sm font-bold">Available for Adoption</span>
+                      <span className="block text-xs text-slate-300">Enable adoption application button</span>
+                    </div>
+                    <div className={`w-12 h-6 rounded-full transition-colors relative ${animal.available_for_adoption ? 'bg-socal-plum' : 'bg-white/20'}`}>
+                      <input type="checkbox" className="hidden" checked={animal.available_for_adoption} onChange={() => handleToggle('available_for_adoption', animal.available_for_adoption)} />
+                      <div className={`w-4 h-4 bg-white rounded-full absolute top-1 transition-transform ${animal.available_for_adoption ? 'translate-x-7' : 'translate-x-1'}`}></div>
+                    </div>
+                  </label>
+                </>
+              )}
 
-              <div className="border-t border-white/15 pt-4 grid grid-cols-2 gap-2.5">
+              <div className={`${!isLost ? 'border-t border-white/15 pt-4 ' : ''}grid grid-cols-2 gap-2.5`}>
                 <button
                   type="button"
                   onClick={handleArchive}
@@ -783,7 +787,7 @@ export default function AnimalProfile() {
         )}
 
         {/* --- FOSTER MATCH PANEL --- */}
-        {isCurrentHandler && isVerifiedRescue && animal.available_for_foster && (
+        {isCurrentHandler && isVerifiedRescue && !isLost && animal.available_for_foster && (
           <div className="bg-socal-orange-light rounded-2xl p-5 shadow-sm border border-socal-orange/30 mt-4">
             <h3 className="font-bold text-socal-ink flex items-center gap-2 mb-3 text-sm">
               <Heart size={16} className="text-socal-orange-dark" /> Suggested SoCal Foster Matches
