@@ -1,11 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  Bell, Settings as SettingsIcon, Bug, LogOut, Edit2, User, Building, Heart
+  Bell, Settings as SettingsIcon, Bug, LogOut, Edit2, User, Building, Heart,
+  MessageSquare, CheckCheck
 } from 'lucide-react';
+import { supabase } from '../supabaseClient';
 
 export default function Header({ session, userRescueId, onOpenAuth, onLogOut }) {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
   const [avatarError, setAvatarError] = useState(false);
 
   const userMetadata = session?.user?.user_metadata || {};
@@ -23,12 +27,83 @@ export default function Header({ session, userRescueId, onOpenAuth, onLogOut }) 
 
   const publicProfileRoute = userRescueId ? `/rescue/${userRescueId}` : '/profile';
 
+  const fetchNotifications = useCallback(async () => {
+    if (!session?.user?.id) {
+      setNotifications([]);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('contact_messages')
+      .select('*, animal:animals(id, name, type, location, record_type)')
+      .eq('recipient_id', session.user.id)
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (!error && data) {
+      setNotifications(data);
+    }
+  }, [session?.user?.id]);
+
   useEffect(() => {
     setAvatarError(false);
   }, [avatarUrl]);
 
+  useEffect(() => {
+    fetchNotifications();
+
+    if (!session?.user?.id) return;
+
+    const handleFocus = () => fetchNotifications();
+    window.addEventListener('focus', handleFocus);
+
+    const channel = supabase
+      .channel(`contact-messages-${session.user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'contact_messages',
+          filter: `recipient_id=eq.${session.user.id}`,
+        },
+        () => {
+          fetchNotifications();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      supabase.removeChannel(channel);
+    };
+  }, [session?.user?.id, fetchNotifications]);
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
+
+  const markAsRead = async (messageId) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === messageId ? { ...n, is_read: true } : n))
+    );
+    await supabase
+      .from('contact_messages')
+      .update({ is_read: true })
+      .eq('id', messageId);
+  };
+
+  const markAllAsRead = async () => {
+    if (!session?.user?.id || unreadCount === 0) return;
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    await supabase
+      .from('contact_messages')
+      .update({ is_read: true })
+      .eq('recipient_id', session.user.id)
+      .eq('is_read', false);
+  };
+
   const handleLogOutClick = async () => {
     setIsProfileMenuOpen(false);
+    setIsNotificationsOpen(false);
     await onLogOut();
   };
 
@@ -51,18 +126,112 @@ export default function Header({ session, userRescueId, onOpenAuth, onLogOut }) 
             SoCal Beta
           </span>
 
-          <button
-            type="button"
-            className="text-slate-400 hover:text-socal-ink transition-colors relative"
-            aria-label="Notifications"
-          >
-            <Bell size={20} />
-          </button>
-
+          {/* NOTIFICATIONS BELL */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
+              onClick={() => {
+                setIsProfileMenuOpen(false);
+                setIsNotificationsOpen((prev) => !prev);
+                if (!isNotificationsOpen) fetchNotifications();
+              }}
+              className="text-slate-400 hover:text-socal-ink transition-colors relative p-1"
+              aria-label="Notifications"
+            >
+              <Bell size={20} className={unreadCount > 0 ? 'text-socal-ink' : ''} />
+              {unreadCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 bg-rose-600 text-white text-[10px] font-black rounded-full flex items-center justify-center shadow-sm">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
+
+            {isNotificationsOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setIsNotificationsOpen(false)}
+                />
+                <div className="absolute top-12 -right-12 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-socal-sand-border z-50 overflow-hidden animate-in fade-in slide-in-from-top-2">
+                  <div className="px-4 py-3 border-b border-socal-sand-border flex items-center justify-between bg-socal-sand/50">
+                    <span className="font-black text-socal-ink text-sm flex items-center gap-1.5">
+                      <MessageSquare size={15} className="text-socal-orange" />
+                      Messages
+                    </span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllAsRead}
+                        className="text-[11px] font-bold text-socal-orange-dark hover:underline flex items-center gap-1"
+                      >
+                        <CheckCheck size={13} /> Mark all read
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-socal-sand-border/70">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No private messages yet. When someone reaches out about an animal you&apos;re holding, it will show up here.
+                      </div>
+                    ) : (
+                      notifications.map((msg) => {
+                        const animalLabel =
+                          msg.animal?.name ||
+                          `${msg.animal?.type || 'Animal'}${msg.animal?.location ? ` • ${msg.animal.location}` : ''}`;
+
+                        return (
+                          <Link
+                            key={msg.id}
+                            to={`/animal/${msg.animal_id}`}
+                            onClick={() => {
+                              if (!msg.is_read) markAsRead(msg.id);
+                              setIsNotificationsOpen(false);
+                            }}
+                            className={`block p-3.5 hover:bg-socal-sand/60 transition-colors ${
+                              !msg.is_read ? 'bg-amber-50/70' : 'bg-white'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2 mb-1">
+                              <p className="text-xs font-extrabold text-socal-ink truncate flex items-center gap-1.5">
+                                {!msg.is_read && (
+                                  <span className="w-2 h-2 rounded-full bg-socal-orange shrink-0" />
+                                )}
+                                {animalLabel}
+                              </p>
+                              <span className="text-[10px] text-slate-400 shrink-0">
+                                {new Date(msg.created_at).toLocaleDateString(undefined, {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-600 line-clamp-2 leading-snug">
+                              {msg.message}
+                            </p>
+                            {msg.sender_contact && (
+                              <p className="text-[11px] font-bold text-socal-orange-dark mt-1 truncate">
+                                Contact: {msg.sender_contact}
+                              </p>
+                            )}
+                          </Link>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* PROFILE MENU */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setIsNotificationsOpen(false);
+                setIsProfileMenuOpen(!isProfileMenuOpen);
+              }}
               className="rounded-full flex items-center justify-center transition-transform hover:scale-105 focus:ring-2 focus:ring-socal-orange/40 outline-none"
             >
               {avatarUrl && !avatarError ? (

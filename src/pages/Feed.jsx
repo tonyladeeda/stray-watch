@@ -7,7 +7,15 @@ import {
 } from 'lucide-react';
 import FollowButton from '../components/FollowButton';
 import ShareButton from '../components/ShareButton';
-
+const formatReward = (value) => {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const numericOnly = trimmed.replace(/^\$/, '').replace(/,/g, '');
+  if (/^\d+(\.\d+)?$/.test(numericOnly)) {
+    return `$${Number(numericOnly).toLocaleString()}`;
+  }
+  return /^\d/.test(trimmed) ? `$${trimmed}` : trimmed;
+};
 export default function Feed({ onRequireAuth }) {
   const [reports, setReports] = useState([]);
   const [rescueMap, setRescueMap] = useState({});
@@ -372,7 +380,7 @@ export default function Feed({ onRequireAuth }) {
                                 </span>
                                 {report.animal?.reward_info ? (
                                   <span className={`font-extrabold bg-black/25 border border-white/25 rounded-full truncate max-w-[48%] ${viewMode === 'grid' ? 'text-[9px] px-1.5 py-0.5' : 'text-[11px] px-2.5 py-0.5'}`}>
-                                    {report.animal.reward_info}
+                                    {formatReward(report.animal.reward_info)}
                                   </span>
                                 ) : report.animal?.is_flyer_post ? (
                                   <span className={`font-extrabold bg-black/25 border border-white/25 rounded-full shrink-0 ${viewMode === 'grid' ? 'text-[9px] px-1.5 py-0.5' : 'text-[11px] px-2.5 py-0.5'}`}>
