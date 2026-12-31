@@ -183,6 +183,19 @@ export default function App() {
         onOpenAuth={openAuth}
         onLogOut={handleLogOut}
       />
+      {/* Private Beta Notice Banner */}
+      <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-center text-[11px] font-semibold text-amber-900 leading-snug">
+        <span className="font-black uppercase tracking-wider text-amber-700 mr-1.5">Private Beta</span>
+        Early preview for select testers — not yet a 24/7 monitored rescue board.{' '}
+        <a
+          href="https://socalstrays.com/share"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-bold text-socal-orange-dark hover:text-socal-ink whitespace-nowrap"
+        >
+          Share feedback →
+        </a>
+      </div>
 
       <main className="pb-24 min-h-[calc(100vh-4rem)] bg-socal-sand flex-grow">
         <Routes>
