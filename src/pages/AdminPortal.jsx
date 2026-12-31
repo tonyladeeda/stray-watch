@@ -3,8 +3,16 @@ import { supabase } from '../supabaseClient';
 import {
   ShieldCheck, Building, Heart, Users, Check, X, AlertTriangle,
   Home, Megaphone, Plus, Trash2, Eye, EyeOff, ShieldAlert, LogOut, UserPlus,
-  Mail, Download, Copy, Search, ClipboardList, ExternalLink, RefreshCw
+  Mail, Download, Copy, Search, ClipboardList, ExternalLink, RefreshCw,
+  DollarSign, MessageSquare
 } from 'lucide-react';
+
+function formatCurrency(value) {
+  return `$${Number(value || 0).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 export default function AdminPortal() {
   const [session, setSession] = useState(null);
@@ -13,7 +21,7 @@ export default function AdminPortal() {
   const [refreshing, setRefreshing] = useState(false);
   const [fetchErrors, setFetchErrors] = useState([]);
 
-  // Main CMS Section: 'applications' | 'ads' | 'reports' | 'waitlist' | 'surveys' | 'team'
+  // Main CMS Section: 'applications' | 'donations' | 'messages' | 'waitlist' | 'surveys' | 'ads' | 'reports' | 'team'
   const [section, setSection] = useState('applications');
 
   // Applications sub-state
@@ -21,6 +29,18 @@ export default function AdminPortal() {
   const [activeTab, setActiveTab] = useState('pending');
   const [rescueApps, setRescueApps] = useState([]);
   const [fosterApps, setFosterApps] = useState([]);
+
+  // Donations state
+  const [donations, setDonations] = useState([]);
+  const [animalNameMap, setAnimalNameMap] = useState({});
+  const [donationTypeFilter, setDonationTypeFilter] = useState('all');
+  const [donationStatusFilter, setDonationStatusFilter] = useState('all');
+  const [donationSearch, setDonationSearch] = useState('');
+
+  // Support Messages state
+  const [messages, setMessages] = useState([]);
+  const [messageStatusFilter, setMessageStatusFilter] = useState('all');
+  const [messageSearch, setMessageSearch] = useState('');
 
   // Feed Ads state
   const [ads, setAds] = useState([]);
@@ -93,14 +113,26 @@ export default function AdminPortal() {
     if (isManualRefresh) setRefreshing(true);
     else setLoading(true);
 
-    const [rescues, fosters, feedAds, reports, admins, signups, surveyRes] = await Promise.all([
+    const [
+      rescues,
+      fosters,
+      feedAds,
+      reports,
+      admins,
+      signups,
+      surveyRes,
+      donationsRes,
+      inquiriesRes
+    ] = await Promise.all([
       supabase.from('rescue_partners').select('*').order('created_at', { ascending: false }),
       supabase.from('foster_applications').select('*').order('created_at', { ascending: false }),
       supabase.from('feed_ads').select('*').order('created_at', { ascending: false }),
       supabase.from('abuse_reports').select('*, animals(name, status)').order('created_at', { ascending: false }),
       supabase.from('admin_users').select('*').order('created_at', { ascending: true }),
       supabase.from('waitlist_signups').select('*').order('created_at', { ascending: false }),
-      supabase.from('community_surveys').select('*').order('created_at', { ascending: false })
+      supabase.from('community_surveys').select('*').order('created_at', { ascending: false }),
+      supabase.from('donations').select('*').order('created_at', { ascending: false }),
+      supabase.from('support_inquiries').select('*').order('created_at', { ascending: false })
     ]);
 
     const errors = [];
@@ -110,6 +142,8 @@ export default function AdminPortal() {
     if (reports.error) errors.push(`Reports: ${reports.error.message}`);
     if (signups.error) errors.push(`Waitlist: ${signups.error.message}`);
     if (surveyRes.error) errors.push(`Surveys: ${surveyRes.error.message}`);
+    if (donationsRes.error) errors.push(`Donations: ${donationsRes.error.message}`);
+    if (inquiriesRes.error) errors.push(`Support Messages: ${inquiriesRes.error.message}`);
     setFetchErrors(errors);
 
     if (rescues.data) setRescueApps(rescues.data);
@@ -119,6 +153,30 @@ export default function AdminPortal() {
     if (admins.data) setAdminUsers(admins.data);
     if (signups.data) setWaitlist(signups.data);
     if (surveyRes.data) setSurveys(surveyRes.data);
+    if (inquiriesRes.data) setMessages(inquiriesRes.data);
+
+    if (donationsRes.data) {
+      setDonations(donationsRes.data);
+
+      const animalIds = Array.from(
+        new Set(donationsRes.data.map(d => d.animal_id).filter(Boolean))
+      );
+      if (animalIds.length > 0) {
+        const { data: animalsData } = await supabase
+          .from('animals')
+          .select('id, name')
+          .in('id', animalIds);
+        if (animalsData) {
+          const map = animalsData.reduce((acc, a) => {
+            acc[a.id] = a.name || 'Unnamed Animal';
+            return acc;
+          }, {});
+          setAnimalNameMap(map);
+        }
+      } else {
+        setAnimalNameMap({});
+      }
+    }
 
     setLoading(false);
     setRefreshing(false);
@@ -135,6 +193,16 @@ export default function AdminPortal() {
     await supabase.auth.signOut();
     setSession(null);
     setIsAdmin(false);
+  };
+
+  const handleCopyText = async (text, key) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(key);
+      setTimeout(() => setCopiedId(null), 1800);
+    } catch {
+      alert(text);
+    }
   };
 
   // --- APPLICATIONS ---
@@ -164,6 +232,117 @@ export default function AdminPortal() {
       setFosterApps(fosterApps.map(app => app.id === id ? { ...app, status: newStatus } : app));
     } else {
       alert('Failed to update status.');
+    }
+  };
+
+  // --- DONATIONS ---
+  const rescueNameMap = rescueApps.reduce((acc, r) => {
+    if (r.id) acc[r.id] = r.name;
+    return acc;
+  }, {});
+
+  const succeededDonations = donations.filter(d => d.status === 'succeeded');
+  const totalProcessedAmount = succeededDonations.reduce((sum, d) => sum + Number(d.total_charged || 0), 0);
+  const totalPlatformDirect = succeededDonations
+    .filter(d => d.donation_type === 'platform')
+    .reduce((sum, d) => sum + Number(d.amount_to_platform_tip || 0), 0);
+  const totalCheckoutTips = succeededDonations
+    .filter(d => d.donation_type !== 'platform')
+    .reduce((sum, d) => sum + Number(d.amount_to_platform_tip || 0), 0);
+  const totalToRescues = succeededDonations.reduce((sum, d) => sum + Number(d.amount_to_rescue || 0), 0);
+
+  const filteredDonations = donations.filter(d => {
+    const matchesType = donationTypeFilter === 'all' || d.donation_type === donationTypeFilter;
+    const matchesStatus = donationStatusFilter === 'all' || d.status === donationStatusFilter;
+    const q = donationSearch.trim().toLowerCase();
+    const rescueName = (rescueNameMap[d.rescue_partner_id] || '').toLowerCase();
+    const animalName = (animalNameMap[d.animal_id] || '').toLowerCase();
+    const matchesSearch =
+      !q ||
+      (d.stripe_payment_intent_id || '').toLowerCase().includes(q) ||
+      (d.donation_type || '').toLowerCase().includes(q) ||
+      (d.status || '').toLowerCase().includes(q) ||
+      rescueName.includes(q) ||
+      animalName.includes(q);
+    return matchesType && matchesStatus && matchesSearch;
+  });
+
+  const handleExportDonationsCsv = () => {
+    if (filteredDonations.length === 0) return;
+
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'Date',
+      'Type',
+      'Status',
+      'Recipient',
+      'Animal',
+      'Amount to Rescue',
+      'Amount to SoCalStrays / Tip',
+      'Fee Coverage',
+      'Total Charged',
+      'Stripe PaymentIntent ID'
+    ];
+    const rows = filteredDonations.map(d => [
+      escapeCsv(d.created_at ? new Date(d.created_at).toISOString() : ''),
+      escapeCsv(d.donation_type || ''),
+      escapeCsv(d.status || ''),
+      escapeCsv(d.donation_type === 'platform' ? 'SoCalStrays' : (rescueNameMap[d.rescue_partner_id] || d.rescue_partner_id || '')),
+      escapeCsv(d.animal_id ? (animalNameMap[d.animal_id] || d.animal_id) : ''),
+      escapeCsv(Number(d.amount_to_rescue || 0).toFixed(2)),
+      escapeCsv(Number(d.amount_to_platform_tip || 0).toFixed(2)),
+      escapeCsv(Number(d.amount_fee_coverage || 0).toFixed(2)),
+      escapeCsv(Number(d.total_charged || 0).toFixed(2)),
+      escapeCsv(d.stripe_payment_intent_id || '')
+    ]);
+
+    const csvContent = [headers.map(escapeCsv).join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `socalstrays-donations-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // --- SUPPORT MESSAGES ---
+  const newMessagesCount = messages.filter(m => m.status === 'new').length;
+
+  const filteredMessages = messages.filter(m => {
+    const matchesStatus = messageStatusFilter === 'all' || m.status === messageStatusFilter;
+    const q = messageSearch.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (m.name || '').toLowerCase().includes(q) ||
+      (m.email || '').toLowerCase().includes(q) ||
+      (m.topic || '').toLowerCase().includes(q) ||
+      (m.message || '').toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const handleUpdateMessageStatus = async (id, nextStatus) => {
+    const { error } = await supabase
+      .from('support_inquiries')
+      .update({ status: nextStatus })
+      .eq('id', id);
+
+    if (!error) {
+      setMessages(messages.map(m => m.id === id ? { ...m, status: nextStatus } : m));
+    } else {
+      alert(`Failed to update status: ${error.message}`);
+    }
+  };
+
+  const handleDeleteMessage = async (msg) => {
+    if (!window.confirm(`Delete message from ${msg.name} (${msg.email})?`)) return;
+    const { error } = await supabase.from('support_inquiries').delete().eq('id', msg.id);
+    if (!error) {
+      setMessages(messages.filter(m => m.id !== msg.id));
+    } else {
+      alert(`Failed to delete message: ${error.message}`);
     }
   };
 
@@ -248,16 +427,6 @@ export default function AdminPortal() {
       (entry.role || '').toLowerCase().includes(q);
     return matchesRole && matchesSearch;
   });
-
-  const handleCopyEmail = async (entry) => {
-    try {
-      await navigator.clipboard.writeText(entry.email);
-      setCopiedId(entry.id);
-      setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      alert(`Email: ${entry.email}`);
-    }
-  };
 
   const handleDeleteWaitlistEntry = async (entry) => {
     if (!window.confirm(`Remove ${entry.email} from the waitlist?`)) return;
@@ -414,6 +583,8 @@ export default function AdminPortal() {
 
   const navItems = [
     { id: 'applications', label: 'Approval Queues', icon: Building, badge: pendingCount },
+    { id: 'donations', label: 'Donations', icon: DollarSign, badge: succeededDonations.length },
+    { id: 'messages', label: 'Support Messages', icon: MessageSquare, badge: newMessagesCount },
     { id: 'waitlist', label: 'Early Access Waitlist', icon: Mail, badge: waitlist.length },
     { id: 'surveys', label: 'Community Surveys', icon: ClipboardList, badge: surveys.length },
     { id: 'ads', label: 'Feed Ads & CTAs', icon: Megaphone, badge: ads.filter(a => a.is_active).length },
@@ -681,13 +852,367 @@ export default function AdminPortal() {
             </div>
           )}
 
-          {/* ================= SECTION 2: WAITLIST ================= */}
+          {/* ================= SECTION 2: DONATIONS ================= */}
+          {section === 'donations' && (
+            <div className="space-y-4">
+              {/* Summary Metrics */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
+                  <span className="block text-[11px] font-bold text-slate-400 uppercase">Total Charged (Succeeded)</span>
+                  <span className="text-2xl font-black text-socal-ink mt-1 block">{formatCurrency(totalProcessedAmount)}</span>
+                  <span className="text-[11px] text-slate-500">{succeededDonations.length} completed payment{succeededDonations.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
+                  <span className="block text-[11px] font-bold text-slate-400 uppercase">SoCalStrays Direct + Tips</span>
+                  <span className="text-2xl font-black text-socal-plum mt-1 block">{formatCurrency(totalPlatformDirect + totalCheckoutTips)}</span>
+                  <span className="text-[11px] text-slate-500">
+                    Direct: {formatCurrency(totalPlatformDirect)} · Tips: {formatCurrency(totalCheckoutTips)}
+                  </span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
+                  <span className="block text-[11px] font-bold text-slate-400 uppercase">Direct to Verified Rescues</span>
+                  <span className="text-2xl font-black text-emerald-600 mt-1 block">{formatCurrency(totalToRescues)}</span>
+                  <span className="text-[11px] text-slate-500">Animal &amp; Rescue Care Funds</span>
+                </div>
+                <div className="flex items-stretch">
+                  <button
+                    onClick={handleExportDonationsCsv}
+                    disabled={filteredDonations.length === 0}
+                    className="w-full bg-socal-ink hover:bg-socal-plum disabled:opacity-40 text-white font-bold text-sm py-3 px-4 rounded-2xl flex items-center justify-center gap-2 shadow-sm transition-colors"
+                  >
+                    <Download size={16} /> Export CSV ({filteredDonations.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* Filters */}
+              <div className="bg-white p-3.5 rounded-2xl border border-socal-sand-border shadow-sm flex flex-col md:flex-row gap-3 md:items-center justify-between">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'all', label: 'All Types' },
+                    { id: 'platform', label: 'SoCalStrays Direct' },
+                    { id: 'animal', label: 'Animal Fund' },
+                    { id: 'rescue', label: 'Rescue Gift' }
+                  ].map(item => (
+                    <button
+                      key={item.id}
+                      onClick={() => setDonationTypeFilter(item.id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        donationTypeFilter === item.id
+                          ? 'bg-socal-ink text-white'
+                          : 'bg-socal-sand text-slate-600 hover:text-socal-ink'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="text"
+                      value={donationSearch}
+                      onChange={e => setDonationSearch(e.target.value)}
+                      placeholder="Search rescue, animal, or pi_..."
+                      className="w-full sm:w-56 bg-socal-sand/60 border border-socal-sand-border pl-8 pr-3 py-1.5 rounded-lg text-xs outline-none focus:ring-2 focus:ring-socal-plum"
+                    />
+                  </div>
+                  <select
+                    value={donationStatusFilter}
+                    onChange={e => setDonationStatusFilter(e.target.value)}
+                    aria-label="Filter donations by status"
+                    className="bg-socal-sand/60 border border-socal-sand-border px-3 py-1.5 rounded-lg text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-socal-plum"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="succeeded">Succeeded</option>
+                    <option value="pending">Pending</option>
+                    <option value="refunded">Refunded</option>
+                    <option value="disputed">Disputed</option>
+                    <option value="failed">Failed</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Table */}
+              {filteredDonations.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl text-center border border-socal-sand-border shadow-sm">
+                  <DollarSign size={26} className="mx-auto text-slate-300 mb-2" />
+                  <p className="text-slate-500 font-bold text-sm">No donations match your current filters.</p>
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl border border-socal-sand-border shadow-sm overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-socal-sand-border bg-socal-sand/40 text-[11px] font-black uppercase text-slate-500">
+                        <th className="py-3 px-4">Date</th>
+                        <th className="py-3 px-4">Type &amp; Recipient</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4">Breakdown</th>
+                        <th className="py-3 px-4">Total</th>
+                        <th className="py-3 px-4 text-right">Stripe ID</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-socal-sand-border text-sm">
+                      {filteredDonations.map(d => {
+                        const isPlatform = d.donation_type === 'platform';
+                        const rescueLabel = rescueNameMap[d.rescue_partner_id] || 'Verified Rescue';
+                        const animalLabel = d.animal_id ? (animalNameMap[d.animal_id] || 'Animal') : null;
+                        const statusStyle =
+                          d.status === 'succeeded'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : d.status === 'pending'
+                            ? 'bg-amber-100 text-amber-800'
+                            : d.status === 'refunded'
+                            ? 'bg-slate-200 text-slate-700'
+                            : 'bg-rose-100 text-rose-800';
+                        const piKey = `pi-${d.id}`;
+
+                        return (
+                          <tr key={d.id} className="hover:bg-socal-sand/30 transition-colors">
+                            <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
+                              {d.created_at ? new Date(d.created_at).toLocaleString() : '—'}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`inline-block text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full mb-1 ${
+                                  isPlatform
+                                    ? 'bg-socal-plum-light text-socal-plum'
+                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                }`}
+                              >
+                                {isPlatform
+                                  ? 'SoCalStrays Direct'
+                                  : d.donation_type === 'animal'
+                                  ? 'Animal Care Fund'
+                                  : 'Rescue Gift'}
+                              </span>
+                              <p className="text-xs font-bold text-socal-ink">
+                                {isPlatform ? 'SoCalStrays Platform' : rescueLabel}
+                              </p>
+                              {animalLabel && (
+                                <p className="text-[11px] text-slate-500">Animal: {animalLabel}</p>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full ${statusStyle}`}>
+                                {d.status}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-xs text-slate-600 space-y-0.5 whitespace-nowrap">
+                              {!isPlatform && (
+                                <div>Rescue: <strong className="text-socal-ink">{formatCurrency(d.amount_to_rescue)}</strong></div>
+                              )}
+                              <div>
+                                {isPlatform ? 'Platform:' : 'Tip:'}{' '}
+                                <strong className="text-socal-plum">{formatCurrency(d.amount_to_platform_tip)}</strong>
+                              </div>
+                              {Number(d.amount_fee_coverage || 0) > 0 && (
+                                <div className="text-[11px] text-slate-400">
+                                  Fee Cover: {formatCurrency(d.amount_fee_coverage)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-black text-socal-ink whitespace-nowrap">
+                              {formatCurrency(d.total_charged)}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              {d.stripe_payment_intent_id ? (
+                                <button
+                                  onClick={() => handleCopyText(d.stripe_payment_intent_id, piKey)}
+                                  title={d.stripe_payment_intent_id}
+                                  className="inline-flex items-center gap-1 bg-socal-sand hover:bg-socal-sand-border px-2.5 py-1 rounded-lg text-[11px] font-mono text-slate-600"
+                                >
+                                  {copiedId === piKey ? (
+                                    <>
+                                      <Check size={12} className="text-emerald-600" /> Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      {d.stripe_payment_intent_id.slice(0, 14)}… <Copy size={11} />
+                                    </>
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= SECTION 3: SUPPORT MESSAGES ================= */}
+          {section === 'messages' && (
+            <div className="space-y-4">
+              <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-black text-socal-ink text-base">
+                    Support &amp; Get Involved Messages ({filteredMessages.length})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Questions, volunteer offers, and rescue partnership inquiries submitted from /support.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <span className="bg-socal-orange-light text-socal-orange-dark px-2.5 py-1 rounded-full">
+                    {newMessagesCount} New
+                  </span>
+                  <span className="bg-socal-sand text-slate-600 px-2.5 py-1 rounded-full">
+                    {messages.length} Total
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search size={15} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    type="text"
+                    value={messageSearch}
+                    onChange={e => setMessageSearch(e.target.value)}
+                    placeholder="Search sender, email, topic, or message..."
+                    className="w-full bg-white border border-socal-sand-border pl-9 pr-3 py-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-plum"
+                  />
+                </div>
+                <div className="flex bg-white border border-socal-sand-border rounded-xl p-1 gap-1">
+                  {['all', 'new', 'reviewed', 'replied'].map(st => (
+                    <button
+                      key={st}
+                      onClick={() => setMessageStatusFilter(st)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors ${
+                        messageStatusFilter === st
+                          ? 'bg-socal-ink text-white shadow-sm'
+                          : 'text-slate-500 hover:text-socal-ink'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredMessages.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl text-center border border-socal-sand-border shadow-sm">
+                  <MessageSquare size={26} className="mx-auto text-slate-300 mb-2" />
+                  <p className="text-slate-500 font-bold text-sm">No support messages match your filter.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  {filteredMessages.map(msg => {
+                    const copyKey = `msg-${msg.id}`;
+                    const mailtoHref = `mailto:${encodeURIComponent(msg.email)}?subject=${encodeURIComponent(
+                      `Re: ${msg.topic || 'SoCalStrays Inquiry'}`
+                    )}`;
+
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`bg-white rounded-2xl border shadow-sm p-5 flex flex-col gap-3 ${
+                          msg.status === 'new' ? 'border-socal-orange/50 ring-1 ring-socal-orange/20' : 'border-socal-sand-border'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                              <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-socal-plum-light text-socal-plum">
+                                {msg.topic || 'General Inquiry'}
+                              </span>
+                              <span
+                                className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
+                                  msg.status === 'new'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : msg.status === 'replied'
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-slate-200 text-slate-700'
+                                }`}
+                              >
+                                {msg.status}
+                              </span>
+                            </div>
+                            <h4 className="font-black text-socal-ink text-sm truncate">{msg.name}</h4>
+                            <p className="text-xs text-slate-500 truncate">{msg.email}</p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="text-[11px] text-slate-400">
+                              {msg.created_at ? new Date(msg.created_at).toLocaleDateString() : ''}
+                            </span>
+                            <button
+                              onClick={() => handleDeleteMessage(msg)}
+                              title="Delete message"
+                              className="p-1.5 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="text-sm text-socal-ink bg-socal-sand/50 p-3.5 rounded-xl border border-socal-sand-border whitespace-pre-wrap flex-1">
+                          {msg.message}
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-socal-sand-border/60">
+                          <div className="flex items-center gap-1.5">
+                            <a
+                              href={mailtoHref}
+                              className="inline-flex items-center gap-1 bg-socal-ink hover:bg-socal-plum text-white text-xs font-bold px-3 py-1.5 rounded-lg transition-colors"
+                            >
+                              <Mail size={13} /> Reply
+                            </a>
+                            <button
+                              onClick={() => handleCopyText(msg.email, copyKey)}
+                              className="inline-flex items-center gap-1 bg-socal-sand hover:bg-socal-sand-border text-socal-ink text-xs font-bold px-2.5 py-1.5 rounded-lg transition-colors"
+                            >
+                              {copiedId === copyKey ? (
+                                <>
+                                  <Check size={13} className="text-emerald-600" /> Copied
+                                </>
+                              ) : (
+                                <>
+                                  <Copy size={13} /> Email
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            {['new', 'reviewed', 'replied'].map(st => (
+                              <button
+                                key={st}
+                                onClick={() => handleUpdateMessageStatus(msg.id, st)}
+                                className={`text-[11px] font-bold px-2.5 py-1 rounded-lg capitalize transition-colors ${
+                                  msg.status === st
+                                    ? 'bg-socal-orange text-white'
+                                    : 'bg-socal-sand text-slate-600 hover:bg-socal-sand-border'
+                                }`}
+                              >
+                                {st}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= SECTION 4: WAITLIST ================= */}
           {section === 'waitlist' && (
             <div className="space-y-4">
               <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="font-black text-socal-ink text-base">Launch Waitlist ({filteredWaitlist.length})</h3>
-                  <p className="text-xs text-slate-500">Emails captured from the landing page for early access & rollout notifications.</p>
+                  <p className="text-xs text-slate-500">Emails captured from the landing page for early access &amp; rollout notifications.</p>
                 </div>
                 <button
                   onClick={handleExportWaitlistCsv}
@@ -754,7 +1279,7 @@ export default function AdminPortal() {
                           <td className="py-3 px-4">
                             <div className="flex items-center justify-end gap-1.5">
                               <button
-                                onClick={() => handleCopyEmail(entry)}
+                                onClick={() => handleCopyText(entry.email, entry.id)}
                                 title="Copy email"
                                 className="px-2.5 py-1.5 bg-socal-sand hover:bg-socal-sand-border rounded-lg text-xs font-bold text-socal-ink flex items-center gap-1"
                               >
@@ -779,7 +1304,7 @@ export default function AdminPortal() {
             </div>
           )}
 
-          {/* ================= SECTION 3: COMMUNITY SURVEYS ================= */}
+          {/* ================= SECTION 5: COMMUNITY SURVEYS ================= */}
           {section === 'surveys' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -914,12 +1439,12 @@ export default function AdminPortal() {
             </div>
           )}
 
-          {/* ================= SECTION 4: FEED ADS & CTAS ================= */}
+          {/* ================= SECTION 6: FEED ADS & CTAS ================= */}
           {section === 'ads' && (
             <div className="space-y-4">
               <div className="flex justify-between items-center">
                 <div>
-                  <h3 className="font-black text-socal-ink text-base">Feed Placements & Sponsored Ads</h3>
+                  <h3 className="font-black text-socal-ink text-base">Feed Placements &amp; Sponsored Ads</h3>
                   <p className="text-xs text-slate-500">Rotated organically into the feed every 5 posts.</p>
                 </div>
                 <button
@@ -1057,7 +1582,7 @@ export default function AdminPortal() {
             </div>
           )}
 
-          {/* ================= SECTION 5: ABUSE REPORTS ================= */}
+          {/* ================= SECTION 7: ABUSE REPORTS ================= */}
           {section === 'reports' && (
             <div className="space-y-4">
               {abuseReports.length === 0 ? (
@@ -1083,7 +1608,7 @@ export default function AdminPortal() {
             </div>
           )}
 
-          {/* ================= SECTION 6: ADMIN TEAM ================= */}
+          {/* ================= SECTION 8: ADMIN TEAM ================= */}
           {section === 'team' && (
             <div className="space-y-4 max-w-2xl">
               <div className="bg-white p-5 rounded-2xl border border-socal-sand-border shadow-sm">
