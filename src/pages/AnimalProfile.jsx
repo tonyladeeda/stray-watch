@@ -3,7 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { 
   ArrowLeft, Edit2, Check, X, AlertTriangle, 
-  ShieldAlert, Clock, Mail, Phone, Award,
+  ShieldAlert, Clock, Mail, Phone, Award, MessageSquare, Send, UserCheck,
   ArrowRightLeft, Hand, Archive, Image as ImageIcon, Heart, 
   FileText, Upload, Settings, Home, ShieldCheck, Activity, PlusCircle, Trash2
 } from 'lucide-react';
@@ -39,6 +39,13 @@ export default function AnimalProfile() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [isTransferring, setIsTransferring] = useState(false);
   const [transferEmail, setTransferEmail] = useState('');
+
+  // Private Contact Swap Messaging State
+  const [contactMessages, setContactMessages] = useState([]);
+  const [isMessagingHandler, setIsMessagingHandler] = useState(false);
+  const [messageForm, setMessageForm] = useState({ message: '', sender_contact: '' });
+  const [isSendingMessage, setIsSendingMessage] = useState(false);
+  const [messageSentSuccess, setMessageSentSuccess] = useState(false);
   
   // Foster Match State
   const [suggestedFosters, setSuggestedFosters] = useState([]);
@@ -171,9 +178,18 @@ export default function AnimalProfile() {
 
       setIsVerifiedRescue(verified);
       setUserRescueId(currentUserRescueId);
+
+      // Fetch private contact messages for this animal (RLS restricts to sender/recipient)
+      const { data: msgs } = await supabase
+        .from('contact_messages')
+        .select('*')
+        .eq('animal_id', id)
+        .order('created_at', { ascending: false });
+      if (msgs) setContactMessages(msgs);
     } else {
       setIsVerifiedRescue(false);
       setUserRescueId(null);
+      setContactMessages([]);
     }
 
     const { data: sightingsData } = await supabase.from('sightings').select('*').eq('animal_id', id).order('created_at', { ascending: false });
@@ -331,7 +347,9 @@ export default function AnimalProfile() {
     const newStatus = e.target.value;
     if (!session) return;
     setIsUpdating(true);
-    const updatePayload = { status: newStatus, handler_id: session.user.id, handler_email: session.user.email };
+    const updatePayload = animal.record_type === 'Lost'
+      ? { status: newStatus }
+      : { status: newStatus, handler_id: session.user.id, handler_email: session.user.email };
     const { error } = await supabase.from('animals').update(updatePayload).eq('id', id);
     if (!error) setAnimal({ ...animal, ...updatePayload });
     setIsUpdating(false);
@@ -349,12 +367,64 @@ export default function AnimalProfile() {
     setIsUpdating(false);
   };
 
+  const handleReleaseClaim = async () => {
+    const confirmed = window.confirm(
+      animal.record_type === 'Lost'
+        ? "Release this claim? Use this if you are no longer holding this pet."
+        : "Unassign yourself as handler?"
+    );
+    if (!confirmed) return;
+    setIsUpdating(true);
+    const { error } = await supabase
+      .from('animals')
+      .update({ handler_id: null, handler_email: null })
+      .eq('id', id);
+    if (!error) {
+      setAnimal({ ...animal, handler_id: null, handler_email: null });
+      setRescue(null);
+    }
+    setIsUpdating(false);
+  };
+
   const handleTransfer = async () => {
     if (!transferEmail.trim()) return;
     setIsUpdating(true);
     const { error } = await supabase.from('animals').update({ handler_email: transferEmail, handler_id: null }).eq('id', id);
     if (!error) { setAnimal({ ...animal, handler_email: transferEmail, handler_id: null }); setIsTransferring(false); setTransferEmail(''); setRescue(null); }
     setIsUpdating(false);
+  };
+
+  const handleSendMessage = async (e) => {
+    e.preventDefault();
+    if (!session) return alert('Please log in to send a message.');
+    if (!animal?.handler_id) return alert('This person does not have an active account linked yet.');
+    if (!messageForm.message.trim()) return;
+
+    setIsSendingMessage(true);
+    const { data, error } = await supabase
+      .from('contact_messages')
+      .insert([{
+        animal_id: id,
+        sender_id: session.user.id,
+        recipient_id: animal.handler_id,
+        message: messageForm.message.trim(),
+        sender_contact: messageForm.sender_contact.trim() || null
+      }])
+      .select()
+      .single();
+
+    if (!error && data) {
+      setContactMessages((prev) => [data, ...prev]);
+      setMessageForm({ message: '', sender_contact: '' });
+      setMessageSentSuccess(true);
+      setTimeout(() => {
+        setMessageSentSuccess(false);
+        setIsMessagingHandler(false);
+      }, 1400);
+    } else {
+      alert('Could not send message: ' + (error?.message || 'Unknown error'));
+    }
+    setIsSendingMessage(false);
   };
 
   const handleAbuseSubmit = async (e) => {
@@ -371,21 +441,24 @@ export default function AnimalProfile() {
   if (!animal) return <div className="p-4 text-center mt-10 font-bold text-slate-500">Animal not found.</div>;
 
   const displayName = animal.name || 'Unidentified Animal';
-  const isCurrentHandler = session?.user?.id === animal.handler_id;
+  const originalSighting = sightings.length > 0 ? sightings[sightings.length - 1] : null;
+  const isOriginalPoster = Boolean(session?.user?.id && originalSighting?.user_id === session.user.id);
+  const isCurrentHandler = Boolean(session?.user?.id && session.user.id === animal.handler_id);
   const isAnimalsRescueMember = Boolean(
     isVerifiedRescue && rescue?.id && userRescueId && rescue.id === userRescueId
   );
-  const canManageCareFund = (isCurrentHandler && isVerifiedRescue) || isAnimalsRescueMember;
-  const canManageAnimal = isCurrentHandler || isAnimalsRescueMember;
   const isUrgent = animal.record_type === 'Shelter Urgent';
   const isLost = animal.record_type === 'Lost';
   const isStolen = isLost && (animal.lost_sub_type === 'Stolen' || animal.status === 'Stolen');
+  const canManageCareFund = (isCurrentHandler && isVerifiedRescue) || isAnimalsRescueMember;
+  const canManageAnimal = isLost ? isOriginalPoster : (isCurrentHandler || isAnimalsRescueMember);
+  const hasAssignedHandler = Boolean(animal.handler_id || animal.handler_email);
+
   const contactIsEmail = Boolean(animal.owner_contact && animal.owner_contact.includes('@'));
   const formattedReward = animal.reward_info
     ? (/^\d/.test(animal.reward_info.trim()) ? `$${animal.reward_info.trim()}` : animal.reward_info.trim())
     : null;
   
-  const originalSighting = sightings.length > 0 ? sightings[sightings.length - 1] : null;
   const shelterDetails = isUrgent && originalSighting ? SHELTER_DIRECTORY.find(s => s.name === originalSighting.location) : null;
 
   const allImages = sightings.reduce((acc, sighting) => {
@@ -730,11 +803,11 @@ export default function AnimalProfile() {
           </div>
         )}
 
-        {/* --- HANDLER CONTROLS (PLACEMENT + ARCHIVE / DELETE) --- */}
+        {/* --- POST / PLACEMENT CONTROLS --- */}
         {canManageAnimal && (
           <div className="bg-socal-ink rounded-2xl p-5 shadow-sm text-white mt-6">
             <h3 className="font-bold flex items-center gap-2 border-b border-white/15 pb-3 mb-4 text-sm">
-              <Settings size={16} className="text-socal-orange" /> {isLost ? 'Record Controls' : 'Placement & Record Controls'}
+              <Settings size={16} className="text-socal-orange" /> {isLost ? 'Manage Your Post' : 'Placement & Record Controls'}
             </h3>
             <div className="space-y-4">
               {!isLost && (
@@ -814,28 +887,45 @@ export default function AnimalProfile() {
           </div>
         )}
 
-        {/* --- HANDLER / FINDER CLAIM CARD --- */}
+        {/* --- HANDLER / FINDER CLAIM CARD (PRIVATE MESSAGING, NO PUBLIC EMAIL) --- */}
         <div className="bg-white rounded-xl shadow-sm border border-socal-sand-border p-4 mt-6">
           <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">
             {isLost
-              ? animal.handler_email
+              ? hasAssignedHandler
                 ? 'Currently Safe With'
                 : 'Found / Holding This Pet?'
               : 'Current Handler'}
           </p>
-          {animal.handler_email ? (
+          {hasAssignedHandler ? (
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm text-socal-ink min-w-0">
-                  <Mail size={16} className="text-socal-orange shrink-0" />
-                  <a href={`mailto:${animal.handler_email}`} className="font-semibold text-socal-orange-dark hover:underline truncate">{animal.handler_email}</a>
+                  <UserCheck size={16} className="text-emerald-600 shrink-0" />
+                  <span className="font-semibold text-socal-ink">
+                    {isCurrentHandler
+                      ? (isLost ? 'You are currently holding this pet' : 'You are the current handler')
+                      : (isLost ? 'Safe with a community member' : 'Assigned to a community handler')}
+                  </span>
                 </div>
                 {isCurrentHandler && !isTransferring && (
-                  <button onClick={() => setIsTransferring(true)} className="flex items-center gap-1 text-xs font-bold text-socal-plum hover:text-socal-plum-dark bg-socal-plum-light px-2.5 py-1 rounded-md shrink-0">
-                    <ArrowRightLeft size={12} /> Transfer
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => setIsTransferring(true)}
+                      className="flex items-center gap-1 text-xs font-bold text-socal-plum hover:text-socal-plum-dark bg-socal-plum-light px-2.5 py-1 rounded-md"
+                    >
+                      <ArrowRightLeft size={12} /> Transfer
+                    </button>
+                    <button
+                      onClick={handleReleaseClaim}
+                      disabled={isUpdating}
+                      className="text-xs font-bold text-slate-500 hover:text-rose-600 bg-socal-sand px-2.5 py-1 rounded-md transition-colors"
+                    >
+                      Release
+                    </button>
+                  </div>
                 )}
               </div>
+
               {isTransferring && (
                 <div className="flex gap-2">
                   <input type="email" value={transferEmail} onChange={(e) => setTransferEmail(e.target.value)} placeholder={isLost ? "New holder's email..." : "New handler's email..."} className="flex-1 border border-socal-sand-border bg-socal-sand/50 p-2 rounded-lg text-sm outline-none focus:ring-2 focus:ring-socal-orange" />
@@ -843,12 +933,45 @@ export default function AnimalProfile() {
                   <button onClick={() => setIsTransferring(false)} className="bg-socal-sand text-slate-600 px-3 py-2 rounded-lg text-sm font-bold">Cancel</button>
                 </div>
               )}
+
+              {/* Public visitor CTA to message the holder privately */}
+              {!isCurrentHandler && session && animal.handler_id && (
+                <button
+                  type="button"
+                  onClick={() => setIsMessagingHandler(true)}
+                  className="w-full flex items-center justify-center gap-2 text-sm font-bold text-white bg-socal-ink hover:bg-socal-plum transition-colors px-3 py-2.5 rounded-xl shadow-sm"
+                >
+                  <MessageSquare size={16} /> Message to Swap Contact Info
+                </button>
+              )}
+
+              {/* Private Messages Inbox / Thread (only visible to sender or holder via RLS) */}
+              {contactMessages.length > 0 && (
+                <div className="border-t border-socal-sand-border/80 pt-3 space-y-2">
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+                    {isCurrentHandler ? `Incoming Messages (${contactMessages.length})` : 'Your Sent Messages'}
+                  </p>
+                  {contactMessages.map((msg) => (
+                    <div key={msg.id} className="bg-socal-sand/60 border border-socal-sand-border rounded-xl p-3 text-xs space-y-1">
+                      <p className="text-socal-ink font-medium whitespace-pre-wrap">{msg.message}</p>
+                      {msg.sender_contact && (
+                        <p className="text-socal-orange-dark font-bold">
+                          Contact shared: {msg.sender_contact}
+                        </p>
+                      )}
+                      <p className="text-[10px] text-slate-400">
+                        {new Date(msg.created_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ) : session ? (
             <div className="space-y-2">
               {isLost && (
                 <p className="text-xs text-slate-500">
-                  Have this pet safe and waiting for the owner to pick them up? Claim here so the owner and community know who to reach.
+                  Have this pet safe and waiting for the owner to pick them up? Claim here so the owner can message you privately.
                 </p>
               )}
               <button
@@ -896,6 +1019,58 @@ export default function AnimalProfile() {
       </div>
 
       {/* --- MODALS --- */}
+      {isMessagingHandler && (
+        <div className="fixed inset-0 bg-socal-ink/60 backdrop-blur-sm z-50 flex justify-center items-end max-w-md mx-auto">
+          <div className="bg-white w-full rounded-t-2xl p-5 shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-lg font-black text-socal-ink flex items-center gap-2">
+                <MessageSquare size={20} className="text-socal-orange" />
+                Swap Contact Info
+              </h2>
+              <button onClick={() => setIsMessagingHandler(false)} className="bg-socal-sand p-2 rounded-full hover:bg-socal-sand-border"><X size={20} /></button>
+            </div>
+            <p className="text-xs text-slate-500 mb-4">
+              Your message is private—only the person holding this pet can see it. Include your phone number or email if you&apos;d like them to reach out directly.
+            </p>
+            <form onSubmit={handleSendMessage} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Your Message *</label>
+                <textarea
+                  required
+                  value={messageForm.message}
+                  onChange={(e) => setMessageForm({ ...messageForm, message: e.target.value })}
+                  placeholder="Hi, I believe this is my pet / I'm with a local rescue and can help coordinate pickup..."
+                  className="w-full border border-socal-sand-border bg-socal-sand/40 p-3 rounded-xl h-24 outline-none resize-none focus:ring-2 focus:ring-socal-orange text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Your Phone or Email (Optional)</label>
+                <input
+                  type="text"
+                  value={messageForm.sender_contact}
+                  onChange={(e) => setMessageForm({ ...messageForm, sender_contact: e.target.value })}
+                  placeholder="(310) 555-0199 or name@email.com"
+                  className="w-full border border-socal-sand-border bg-socal-sand/40 p-3 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-orange"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isSendingMessage || messageSentSuccess}
+                className="w-full bg-socal-ink hover:bg-socal-plum disabled:opacity-60 text-white font-bold py-3.5 rounded-xl transition-colors flex items-center justify-center gap-2"
+              >
+                {messageSentSuccess ? (
+                  <><Check size={18} /> Message Sent!</>
+                ) : isSendingMessage ? (
+                  'Sending...'
+                ) : (
+                  <><Send size={16} /> Send Private Message</>
+                )}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {isManagingFund && (
         <div className="fixed inset-0 bg-socal-ink/60 backdrop-blur-sm z-50 flex justify-center items-end max-w-md mx-auto">
           <div className="bg-white w-full rounded-t-2xl p-5 shadow-2xl h-[85vh] overflow-y-auto">
