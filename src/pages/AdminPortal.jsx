@@ -3,13 +3,15 @@ import { supabase } from '../supabaseClient';
 import {
   ShieldCheck, Building, Heart, Users, Check, X, AlertTriangle,
   Home, Megaphone, Plus, Trash2, Eye, EyeOff, ShieldAlert, LogOut, UserPlus,
-  Mail, Download, Copy, Search, ClipboardList
+  Mail, Download, Copy, Search, ClipboardList, ExternalLink, RefreshCw
 } from 'lucide-react';
 
 export default function AdminPortal() {
   const [session, setSession] = useState(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [fetchErrors, setFetchErrors] = useState([]);
 
   // Main CMS Section: 'applications' | 'ads' | 'reports' | 'waitlist' | 'surveys' | 'team'
   const [section, setSection] = useState('applications');
@@ -51,6 +53,11 @@ export default function AdminPortal() {
   const [surveyRoleFilter, setSurveyRoleFilter] = useState('all');
   const [surveyOptInOnly, setSurveyOptInOnly] = useState(false);
 
+  const appUrl =
+    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+      ? '/'
+      : 'https://app.socalstrays.com';
+
   useEffect(() => {
     checkAdminAccess();
   }, []);
@@ -82,8 +89,10 @@ export default function AdminPortal() {
     }
   };
 
-  const fetchAllCmsData = async () => {
-    setLoading(true);
+  const fetchAllCmsData = async (isManualRefresh = false) => {
+    if (isManualRefresh) setRefreshing(true);
+    else setLoading(true);
+
     const [rescues, fosters, feedAds, reports, admins, signups, surveyRes] = await Promise.all([
       supabase.from('rescue_partners').select('*').order('created_at', { ascending: false }),
       supabase.from('foster_applications').select('*').order('created_at', { ascending: false }),
@@ -94,6 +103,15 @@ export default function AdminPortal() {
       supabase.from('community_surveys').select('*').order('created_at', { ascending: false })
     ]);
 
+    const errors = [];
+    if (rescues.error) errors.push(`Rescues: ${rescues.error.message}`);
+    if (fosters.error) errors.push(`Fosters: ${fosters.error.message}`);
+    if (feedAds.error) errors.push(`Feed Ads: ${feedAds.error.message}`);
+    if (reports.error) errors.push(`Reports: ${reports.error.message}`);
+    if (signups.error) errors.push(`Waitlist: ${signups.error.message}`);
+    if (surveyRes.error) errors.push(`Surveys: ${surveyRes.error.message}`);
+    setFetchErrors(errors);
+
     if (rescues.data) setRescueApps(rescues.data);
     if (fosters.data) setFosterApps(fosters.data);
     if (feedAds.data) setAds(feedAds.data);
@@ -103,6 +121,7 @@ export default function AdminPortal() {
     if (surveyRes.data) setSurveys(surveyRes.data);
 
     setLoading(false);
+    setRefreshing(false);
   };
 
   const handleGoogleSignIn = async () => {
@@ -253,11 +272,7 @@ export default function AdminPortal() {
   const handleExportWaitlistCsv = () => {
     if (filteredWaitlist.length === 0) return;
 
-    const escapeCsv = (val) => {
-      const str = String(val ?? '');
-      return `"${str.replace(/"/g, '""')}"`;
-    };
-
+    const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const headers = ['Email', 'Role', 'Signed Up At'];
     const rows = filteredWaitlist.map(entry => [
       escapeCsv(entry.email),
@@ -269,10 +284,8 @@ export default function AdminPortal() {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    const dateStamp = new Date().toISOString().slice(0, 10);
-
     link.href = url;
-    link.setAttribute('download', `socalstrays-waitlist-${dateStamp}.csv`);
+    link.setAttribute('download', `socalstrays-waitlist-${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -348,7 +361,11 @@ export default function AdminPortal() {
   };
 
   if (loading) {
-    return <div className="p-8 text-center mt-10 font-bold text-slate-500">Loading SoCalStrays CMS...</div>;
+    return (
+      <div className="min-h-screen bg-socal-sand flex items-center justify-center p-8 font-bold text-slate-500">
+        Loading SoCalStrays CMS...
+      </div>
+    );
   }
 
   if (!session) {
@@ -373,15 +390,17 @@ export default function AdminPortal() {
 
   if (!isAdmin) {
     return (
-      <div className="p-8 text-center mt-10 max-w-sm mx-auto bg-white rounded-2xl border border-socal-sand-border shadow-sm">
-        <AlertTriangle size={32} className="mx-auto text-rose-500 mb-3" />
-        <h2 className="text-xl font-bold text-socal-ink mb-2">Access Restricted</h2>
-        <p className="text-slate-600 text-sm mb-5">
-          <strong>{session.user.email}</strong> does not have administrator privileges.
-        </p>
-        <button onClick={handleSignOut} className="text-xs font-bold text-rose-600 hover:underline">
-          Sign out
-        </button>
+      <div className="min-h-screen bg-socal-sand flex items-center justify-center p-6">
+        <div className="p-8 text-center max-w-sm w-full bg-white rounded-2xl border border-socal-sand-border shadow-sm">
+          <AlertTriangle size={32} className="mx-auto text-rose-500 mb-3" />
+          <h2 className="text-xl font-bold text-socal-ink mb-2">Access Restricted</h2>
+          <p className="text-slate-600 text-sm mb-5">
+            <strong>{session.user.email}</strong> does not have administrator privileges.
+          </p>
+          <button onClick={handleSignOut} className="text-xs font-bold text-rose-600 hover:underline">
+            Sign out
+          </button>
+        </div>
       </div>
     );
   }
@@ -389,415 +408,644 @@ export default function AdminPortal() {
   const currentApps = portalView === 'rescues' ? rescueApps : fosterApps;
   const filteredApps = currentApps.filter(app => app.status === activeTab);
   const waitlistRoles = ['all', ...Array.from(new Set(waitlist.map(w => w.role).filter(Boolean)))];
+  const pendingCount =
+    fosterApps.filter(a => a.status === 'pending').length +
+    rescueApps.filter(a => a.status === 'pending').length;
+
+  const navItems = [
+    { id: 'applications', label: 'Approval Queues', icon: Building, badge: pendingCount },
+    { id: 'waitlist', label: 'Early Access Waitlist', icon: Mail, badge: waitlist.length },
+    { id: 'surveys', label: 'Community Surveys', icon: ClipboardList, badge: surveys.length },
+    { id: 'ads', label: 'Feed Ads & CTAs', icon: Megaphone, badge: ads.filter(a => a.is_active).length },
+    { id: 'reports', label: 'Abuse Reports', icon: ShieldAlert, badge: abuseReports.length },
+    { id: 'team', label: 'Admin Team', icon: Users, badge: adminUsers.length }
+  ];
+
+  const activeNav = navItems.find(n => n.id === section);
 
   return (
-    <div className="pb-24 font-sans text-socal-ink max-w-3xl mx-auto min-h-screen bg-socal-sand">
-      {/* CMS Header */}
-      <div className="bg-socal-ink p-5 sticky top-0 z-20 shadow-md text-white">
-        <div className="flex items-center justify-between gap-3 mb-4">
-          <div>
-            <h1 className="text-lg font-black tracking-tight flex items-center gap-2">
-              <ShieldCheck className="text-socal-orange" size={22} /> SoCalStrays CMS
-            </h1>
-            <p className="text-[11px] text-slate-300 mt-0.5">{session.user.email}</p>
+    <div className="min-h-screen bg-socal-sand text-socal-ink font-sans flex flex-col lg:flex-row">
+      {/* ================= DESKTOP SIDEBAR ================= */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-socal-ink text-white shadow-xl z-30">
+        <div className="p-6 border-b border-white/10">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-socal-orange/15 text-socal-orange flex items-center justify-center">
+              <ShieldCheck size={20} />
+            </div>
+            <div>
+              <h1 className="text-base font-black tracking-tight leading-tight">SoCalStrays CMS</h1>
+              <p className="text-[11px] text-slate-400 truncate max-w-[155px]">{session.user.email}</p>
+            </div>
           </div>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {navItems.map(({ id, label, icon: Icon, badge }) => {
+            const active = section === id;
+            return (
+              <button
+                key={id}
+                onClick={() => setSection(id)}
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-bold transition-all ${
+                  active
+                    ? 'bg-socal-orange text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Icon size={16} className="shrink-0" />
+                  <span className="truncate">{label}</span>
+                </span>
+                <span
+                  className={`text-[11px] font-black px-2 py-0.5 rounded-full shrink-0 ${
+                    active ? 'bg-white/20 text-white' : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  {badge}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-4 border-t border-white/10 space-y-2">
+          <a
+            href={appUrl}
+            className="w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 text-white text-xs font-bold py-2.5 px-3 rounded-xl transition-colors"
+          >
+            <ExternalLink size={14} /> Open SoCalStrays App
+          </a>
           <button
             onClick={handleSignOut}
-            className="text-xs font-bold bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors"
+            className="w-full flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-white/10 text-xs font-bold py-2 px-3 rounded-xl transition-colors"
           >
             <LogOut size={14} /> Sign Out
           </button>
         </div>
+      </aside>
 
-        {/* Top-Level CMS Navigation */}
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 bg-white/10 p-1 rounded-xl">
-          {[
-            { id: 'applications', label: 'Queues', icon: Building },
-            { id: 'ads', label: 'Feed Ads', icon: Megaphone },
-            { id: 'reports', label: 'Reports', icon: ShieldAlert },
-            { id: 'waitlist', label: `Waitlist (${waitlist.length})`, icon: Mail },
-            { id: 'surveys', label: `Surveys (${surveys.length})`, icon: ClipboardList },
-            { id: 'team', label: 'Admins', icon: Users }
-          ].map(({ id, label, icon: Icon }) => (
+      {/* ================= MOBILE / TABLET HEADER ================= */}
+      <header className="lg:hidden bg-socal-ink text-white sticky top-0 z-30 shadow-md">
+        <div className="px-4 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="text-socal-orange shrink-0" size={20} />
+            <div className="min-w-0">
+              <h1 className="text-sm font-black tracking-tight truncate">SoCalStrays CMS</h1>
+              <p className="text-[10px] text-slate-400 truncate">{session.user.email}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={appUrl}
+              className="text-xs font-bold bg-socal-orange hover:bg-socal-orange-dark px-2.5 py-1.5 rounded-lg flex items-center gap-1"
+            >
+              <ExternalLink size={13} /> App
+            </a>
+            <button
+              onClick={handleSignOut}
+              className="text-xs font-bold bg-white/10 hover:bg-white/20 p-1.5 rounded-lg"
+              title="Sign Out"
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
+        </div>
+
+        <div className="px-3 pb-3 flex gap-1.5 overflow-x-auto scrollbar-hide">
+          {navItems.map(({ id, label, icon: Icon, badge }) => (
             <button
               key={id}
               onClick={() => setSection(id)}
-              className={`py-2 px-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition-all truncate ${
-                section === id ? 'bg-socal-orange text-white shadow-sm' : 'text-slate-300 hover:text-white'
+              className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
+                section === id ? 'bg-socal-orange text-white shadow-sm' : 'bg-white/10 text-slate-300'
               }`}
             >
-              <Icon size={13} className="shrink-0" /> <span className="truncate">{label}</span>
+              <Icon size={13} /> {label} ({badge})
             </button>
           ))}
         </div>
-      </div>
+      </header>
 
-      <main className="p-4 space-y-4">
-        {/* ================= SECTION 1: APPLICATIONS ================= */}
-        {section === 'applications' && (
-          <>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setPortalView('fosters')}
-                className={`flex-1 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
-                  portalView === 'fosters' ? 'bg-socal-plum text-white shadow-sm' : 'bg-white border border-socal-sand-border text-slate-600'
-                }`}
-              >
-                <Heart size={16} /> Foster Queues
-              </button>
-              <button
-                onClick={() => setPortalView('rescues')}
-                className={`flex-1 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
-                  portalView === 'rescues' ? 'bg-socal-plum text-white shadow-sm' : 'bg-white border border-socal-sand-border text-slate-600'
-                }`}
-              >
-                <Building size={16} /> Rescue Queues
-              </button>
-            </div>
+      {/* ================= MAIN WORKSPACE ================= */}
+      <div className="flex-1 lg:pl-64 min-w-0">
+        {/* Top Utility Bar */}
+        <div className="bg-white border-b border-socal-sand-border px-5 lg:px-8 py-4 flex items-center justify-between gap-3 sticky top-0 z-20">
+          <div>
+            <h2 className="text-lg lg:text-xl font-black text-socal-ink tracking-tight">
+              {activeNav?.label}
+            </h2>
+          </div>
+          <button
+            onClick={() => fetchAllCmsData(true)}
+            disabled={refreshing}
+            className="text-xs font-bold bg-socal-sand hover:bg-socal-sand-border text-socal-ink px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            {refreshing ? 'Refreshing...' : 'Refresh Data'}
+          </button>
+        </div>
 
-            <div className="flex bg-white border border-socal-sand-border rounded-xl p-1 gap-1">
-              {['pending', 'approved', 'rejected'].map(status => (
-                <button
-                  key={status}
-                  onClick={() => setActiveTab(status)}
-                  className={`flex-1 py-1.5 text-xs font-bold rounded-lg capitalize transition-all ${
-                    activeTab === status ? 'bg-socal-ink text-white shadow-sm' : 'text-slate-500 hover:text-socal-ink'
-                  }`}
-                >
-                  {status} ({currentApps.filter(a => a.status === status).length})
-                </button>
+        <main className="p-5 lg:p-8 max-w-6xl mx-auto space-y-6">
+          {fetchErrors.length > 0 && (
+            <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-800 space-y-1">
+              <p className="font-black uppercase tracking-wider flex items-center gap-1.5">
+                <AlertTriangle size={14} /> Database Permission Notice
+              </p>
+              {fetchErrors.map((err, i) => (
+                <p key={i}>{err}</p>
               ))}
             </div>
+          )}
 
-            {filteredApps.length === 0 ? (
-              <div className="bg-white p-8 rounded-xl text-center border border-socal-sand-border shadow-sm">
-                <p className="text-slate-500 font-bold text-sm">No {activeTab} {portalView} found.</p>
+          {/* ================= SECTION 1: APPLICATIONS ================= */}
+          {section === 'applications' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row gap-3">
+                <div className="flex gap-2 flex-1">
+                  <button
+                    onClick={() => setPortalView('fosters')}
+                    className={`flex-1 py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                      portalView === 'fosters' ? 'bg-socal-plum text-white shadow-sm' : 'bg-white border border-socal-sand-border text-slate-600'
+                    }`}
+                  >
+                    <Heart size={16} /> Foster Queues ({fosterApps.length})
+                  </button>
+                  <button
+                    onClick={() => setPortalView('rescues')}
+                    className={`flex-1 py-2.5 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+                      portalView === 'rescues' ? 'bg-socal-plum text-white shadow-sm' : 'bg-white border border-socal-sand-border text-slate-600'
+                    }`}
+                  >
+                    <Building size={16} /> Rescue Queues ({rescueApps.length})
+                  </button>
+                </div>
+
+                <div className="flex bg-white border border-socal-sand-border rounded-xl p-1 gap-1 sm:w-80">
+                  {['pending', 'approved', 'rejected'].map(status => (
+                    <button
+                      key={status}
+                      onClick={() => setActiveTab(status)}
+                      className={`flex-1 py-1.5 text-xs font-bold rounded-lg capitalize transition-all ${
+                        activeTab === status ? 'bg-socal-ink text-white shadow-sm' : 'text-slate-500 hover:text-socal-ink'
+                      }`}
+                    >
+                      {status} ({currentApps.filter(a => a.status === status).length})
+                    </button>
+                  ))}
+                </div>
               </div>
-            ) : (
-              filteredApps.map((app) => (
-                <div key={app.id} className="bg-white rounded-xl border border-socal-sand-border shadow-sm overflow-hidden">
-                  <div className="p-4 border-b border-socal-sand-border bg-socal-sand/40 flex justify-between items-start">
-                    <div>
-                      <h2 className="text-base font-black text-socal-ink flex items-center gap-2">
-                        {portalView === 'rescues' ? <Building size={16} className="text-socal-plum" /> : <Heart size={16} className="text-socal-orange" />}
-                        {app.name || app.full_name}
-                      </h2>
-                      <p className="text-xs font-medium text-slate-500 mt-0.5">
-                        Applied: {new Date(app.created_at).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider ${
-                      app.status === 'pending' ? 'bg-amber-100 text-amber-800' :
-                      app.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                    }`}>
-                      {app.status}
-                    </span>
-                  </div>
 
-                  <div className="p-4 space-y-3">
-                    {portalView === 'rescues' ? (
-                      <div className="grid grid-cols-2 gap-4">
+              {filteredApps.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl text-center border border-socal-sand-border shadow-sm">
+                  <p className="text-slate-500 font-bold text-sm">No {activeTab} {portalView} found.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  {filteredApps.map((app) => (
+                    <div key={app.id} className="bg-white rounded-2xl border border-socal-sand-border shadow-sm overflow-hidden flex flex-col">
+                      <div className="p-4 border-b border-socal-sand-border bg-socal-sand/40 flex justify-between items-start">
                         <div>
-                          <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">EIN</span>
-                          <p className="text-sm font-mono bg-socal-sand px-2 py-1 rounded inline-block">{app.ein || 'None'}</p>
+                          <h3 className="text-base font-black text-socal-ink flex items-center gap-2">
+                            {portalView === 'rescues' ? <Building size={16} className="text-socal-plum" /> : <Heart size={16} className="text-socal-orange" />}
+                            {app.name || app.full_name}
+                          </h3>
+                          <p className="text-xs font-medium text-slate-500 mt-0.5">
+                            Applied: {new Date(app.created_at).toLocaleDateString()}
+                          </p>
                         </div>
-                        <div>
-                          <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">References</span>
-                          <p className="text-sm text-slate-700">{app.reference_info || 'None provided'}</p>
+                        <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider ${
+                          app.status === 'pending' ? 'bg-amber-100 text-amber-800' :
+                          app.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {app.status}
+                        </span>
+                      </div>
+
+                      <div className="p-4 space-y-3 flex-1">
+                        {portalView === 'rescues' ? (
+                          <div className="grid grid-cols-2 gap-4">
+                            <div>
+                              <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">EIN</span>
+                              <p className="text-sm font-mono bg-socal-sand px-2 py-1 rounded inline-block">{app.ein || 'None'}</p>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">References</span>
+                              <p className="text-sm text-slate-700">{app.reference_info || 'None provided'}</p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-2 gap-4 border-b border-socal-sand-border/60 pb-3">
+                              <div>
+                                <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1 flex items-center gap-1"><Home size={12} /> Environment</span>
+                                <p className="text-sm text-slate-700">{app.dwelling_type} ({app.rent_or_own})</p>
+                                {app.rent_or_own === 'Rent' && (
+                                  <p className={`text-xs font-bold mt-1 ${app.landlord_permission ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                    {app.landlord_permission ? 'Landlord Approved' : 'No Landlord Proof'}
+                                  </p>
+                                )}
+                              </div>
+                              <div>
+                                <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Yard Security</span>
+                                <p className="text-sm text-slate-700">{app.fenced_yard ? `Fenced: ${app.fence_details}` : 'No Fence'}</p>
+                              </div>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Experience & Pets</span>
+                              <p className="text-sm text-slate-700 bg-socal-sand/50 p-2 rounded border border-socal-sand-border">{app.current_pets || 'No current pets listed.'}</p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {activeTab === 'pending' && (
+                        <div className="p-3 bg-socal-sand/40 border-t border-socal-sand-border flex gap-2">
+                          <button
+                            onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'approved') : handleFosterUpdate(app.id, app.user_id, 'approved')}
+                            className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-lg text-sm flex items-center justify-center gap-1.5"
+                          >
+                            <Check size={16} /> Approve
+                          </button>
+                          <button
+                            onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'rejected') : handleFosterUpdate(app.id, app.user_id, 'rejected')}
+                            className="flex-1 bg-white hover:bg-rose-50 border border-socal-sand-border text-rose-600 font-bold py-2 rounded-lg text-sm flex items-center justify-center gap-1.5"
+                          >
+                            <X size={16} /> Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= SECTION 2: WAITLIST ================= */}
+          {section === 'waitlist' && (
+            <div className="space-y-4">
+              <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-black text-socal-ink text-base">Launch Waitlist ({filteredWaitlist.length})</h3>
+                  <p className="text-xs text-slate-500">Emails captured from the landing page for early access & rollout notifications.</p>
+                </div>
+                <button
+                  onClick={handleExportWaitlistCsv}
+                  disabled={filteredWaitlist.length === 0}
+                  className="bg-socal-ink hover:bg-socal-plum disabled:opacity-40 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-colors shrink-0"
+                >
+                  <Download size={14} /> Export CSV
+                </button>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search size={15} className="absolute left-3 top-3 text-slate-400" />
+                  <input
+                    type="text"
+                    value={waitlistSearch}
+                    onChange={e => setWaitlistSearch(e.target.value)}
+                    placeholder="Search by email or role..."
+                    className="w-full bg-white border border-socal-sand-border pl-9 pr-3 py-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-orange"
+                  />
+                </div>
+                <select
+                  value={waitlistRoleFilter}
+                  onChange={e => setWaitlistRoleFilter(e.target.value)}
+                  aria-label="Filter waitlist by role"
+                  className="bg-white border border-socal-sand-border px-3 py-2.5 rounded-xl text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-socal-orange"
+                >
+                  {waitlistRoles.map(role => (
+                    <option key={role} value={role}>
+                      {role === 'all' ? 'All Roles' : role}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {filteredWaitlist.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl text-center border border-socal-sand-border shadow-sm">
+                  <Mail size={24} className="mx-auto text-slate-300 mb-2" />
+                  <p className="text-slate-500 font-bold text-sm">No waitlist signups match your filter.</p>
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl border border-socal-sand-border shadow-sm overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-socal-sand-border bg-socal-sand/40 text-[11px] font-black uppercase text-slate-500">
+                        <th className="py-3 px-4">Email</th>
+                        <th className="py-3 px-4">Role</th>
+                        <th className="py-3 px-4">Signed Up</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-socal-sand-border text-sm">
+                      {filteredWaitlist.map(entry => (
+                        <tr key={entry.id} className="hover:bg-socal-sand/30 transition-colors">
+                          <td className="py-3 px-4 font-bold text-socal-ink">{entry.email}</td>
+                          <td className="py-3 px-4">
+                            <span className="text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full bg-socal-orange-light text-socal-orange-dark">
+                              {entry.role || 'Neighbor / Supporter'}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap">
+                            {entry.created_at ? new Date(entry.created_at).toLocaleString() : ''}
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => handleCopyEmail(entry)}
+                                title="Copy email"
+                                className="px-2.5 py-1.5 bg-socal-sand hover:bg-socal-sand-border rounded-lg text-xs font-bold text-socal-ink flex items-center gap-1"
+                              >
+                                {copiedId === entry.id ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                                {copiedId === entry.id ? 'Copied' : 'Copy'}
+                              </button>
+                              <button
+                                onClick={() => handleDeleteWaitlistEntry(entry)}
+                                title="Delete signup"
+                                className="p-2 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= SECTION 3: COMMUNITY SURVEYS ================= */}
+          {section === 'surveys' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
+                  <span className="block text-[11px] font-bold text-slate-400 uppercase">Total Responses</span>
+                  <span className="text-3xl font-black text-socal-ink">{surveys.length}</span>
+                </div>
+                <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
+                  <span className="block text-[11px] font-bold text-slate-400 uppercase">Early Access Opt-Ins</span>
+                  <span className="text-3xl font-black text-socal-orange">{surveyOptInCount}</span>
+                </div>
+                <div className="flex items-stretch">
+                  <button
+                    onClick={handleExportSurveysCsv}
+                    disabled={filteredSurveys.length === 0}
+                    className="w-full bg-socal-ink hover:bg-socal-plum disabled:opacity-40 text-white font-bold text-sm py-3 px-4 rounded-2xl flex items-center justify-center gap-2 shadow-sm transition-colors"
+                  >
+                    <Download size={16} /> Export CSV ({filteredSurveys.length})
+                  </button>
+                </div>
+              </div>
+
+              {topChallenges.length > 0 && (
+                <div className="bg-white p-5 rounded-2xl border border-socal-sand-border shadow-sm space-y-2.5">
+                  <h3 className="text-xs font-black text-socal-ink uppercase tracking-wider">Top Reported Challenges</h3>
+                  <div className="space-y-2">
+                    {topChallenges.map(([challenge, count]) => (
+                      <div key={challenge} className="flex items-center justify-between gap-3 text-sm">
+                        <span className="text-slate-700">{challenge}</span>
+                        <span className="bg-socal-plum-light text-socal-plum font-black text-xs px-2.5 py-0.5 rounded-full shrink-0">
+                          {count}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white p-3.5 rounded-2xl border border-socal-sand-border shadow-sm flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {['all', 'foster', 'rescue', 'volunteer', 'advocate', 'spotter', 'other'].map((role) => (
+                    <button
+                      key={role}
+                      onClick={() => setSurveyRoleFilter(role)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-colors ${
+                        surveyRoleFilter === role
+                          ? 'bg-socal-ink text-white'
+                          : 'bg-socal-sand text-slate-600 hover:text-socal-ink'
+                      }`}
+                    >
+                      {role}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center gap-2 text-xs font-bold text-socal-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={surveyOptInOnly}
+                    onChange={(e) => setSurveyOptInOnly(e.target.checked)}
+                    className="h-4 w-4 accent-socal-orange rounded"
+                  />
+                  Opted-in for Early Access only
+                </label>
+              </div>
+
+              {filteredSurveys.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl text-center border border-socal-sand-border shadow-sm">
+                  <ClipboardList size={28} className="mx-auto text-slate-300 mb-2" />
+                  <p className="text-slate-500 font-bold text-sm">No survey responses match these filters.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  {filteredSurveys.map((entry) => (
+                    <div key={entry.id} className="bg-white rounded-2xl border border-socal-sand-border shadow-sm p-5 space-y-3 flex flex-col">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(entry.roles || []).map((role) => (
+                            <span
+                              key={role}
+                              className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-socal-orange-light text-socal-orange-dark"
+                            >
+                              {role}
+                            </span>
+                          ))}
+                          {entry.wants_updates && (
+                            <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                              Early Access Opt-In
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs text-slate-400">
+                            {entry.created_at ? new Date(entry.created_at).toLocaleDateString() : ''}
+                          </span>
+                          <button
+                            onClick={() => handleDeleteSurvey(entry.id)}
+                            title="Delete response"
+                            className="p-1.5 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <div className="grid grid-cols-2 gap-4 border-b border-socal-sand-border/60 pb-3">
-                          <div>
-                            <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1 flex items-center gap-1"><Home size={12} /> Environment</span>
-                            <p className="text-sm text-slate-700">{app.dwelling_type} ({app.rent_or_own})</p>
-                            {app.rent_or_own === 'Rent' && (
-                              <p className={`text-xs font-bold mt-1 ${app.landlord_permission ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                {app.landlord_permission ? 'Landlord Approved' : 'No Landlord Proof'}
-                              </p>
-                            )}
-                          </div>
-                          <div>
-                            <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Yard Security</span>
-                            <p className="text-sm text-slate-700">{app.fenced_yard ? `Fenced: ${app.fence_details}` : 'No Fence'}</p>
-                          </div>
+
+                      {entry.challenges?.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {entry.challenges.map((c) => (
+                            <span key={c} className="text-xs bg-socal-sand text-slate-700 px-2.5 py-1 rounded-md border border-socal-sand-border">
+                              {c}
+                            </span>
+                          ))}
                         </div>
-                        <div>
-                          <span className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Experience & Pets</span>
-                          <p className="text-sm text-slate-700 bg-socal-sand/50 p-2 rounded border border-socal-sand-border">{app.current_pets || 'No current pets listed.'}</p>
+                      )}
+
+                      {entry.open_feedback && (
+                        <p className="text-sm text-socal-ink bg-socal-sand/50 p-3.5 rounded-xl border border-socal-sand-border whitespace-pre-wrap flex-1">
+                          {entry.open_feedback}
+                        </p>
+                      )}
+
+                      {entry.wants_updates && (entry.email || entry.phone || entry.social_handle) && (
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2 text-xs font-semibold text-socal-plum border-t border-socal-sand-border/60">
+                          {entry.email && <span>Email: {entry.email}</span>}
+                          {entry.phone && <span>Phone: {entry.phone}</span>}
+                          {entry.social_handle && <span>Social: {entry.social_handle}</span>}
                         </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ================= SECTION 4: FEED ADS & CTAS ================= */}
+          {section === 'ads' && (
+            <div className="space-y-4">
+              <div className="flex justify-between items-center">
+                <div>
+                  <h3 className="font-black text-socal-ink text-base">Feed Placements & Sponsored Ads</h3>
+                  <p className="text-xs text-slate-500">Rotated organically into the feed every 5 posts.</p>
+                </div>
+                <button
+                  onClick={() => setShowAdForm(!showAdForm)}
+                  className="bg-socal-orange hover:bg-socal-orange-dark text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-sm"
+                >
+                  <Plus size={15} /> New Placement
+                </button>
+              </div>
+
+              {showAdForm && (
+                <form onSubmit={handleCreateAd} className="bg-white p-5 rounded-2xl border border-socal-sand-border shadow-sm space-y-3 max-w-2xl">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Type</label>
+                      <select
+                        value={adForm.ad_type}
+                        onChange={e => setAdForm({ ...adForm, ad_type: e.target.value })}
+                        className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                      >
+                        <option value="mission">Mission CTA (Foster / Volunteer)</option>
+                        <option value="sponsored">Sponsored Ad</option>
+                      </select>
+                    </div>
+                    {adForm.ad_type === 'sponsored' && (
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Sponsor Name</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. SoCal Pet Supply"
+                          value={adForm.sponsor_name}
+                          onChange={e => setAdForm({ ...adForm, sponsor_name: e.target.value })}
+                          className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                        />
                       </div>
                     )}
                   </div>
 
-                  {activeTab === 'pending' && (
-                    <div className="p-3 bg-socal-sand/40 border-t border-socal-sand-border flex gap-2">
-                      <button
-                        onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'approved') : handleFosterUpdate(app.id, app.user_id, 'approved')}
-                        className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-lg text-sm flex items-center justify-center gap-1.5"
-                      >
-                        <Check size={16} /> Approve
-                      </button>
-                      <button
-                        onClick={() => portalView === 'rescues' ? handleRescueUpdate(app.id, 'rejected') : handleFosterUpdate(app.id, app.user_id, 'rejected')}
-                        className="flex-1 bg-white hover:bg-rose-50 border border-socal-sand-border text-rose-600 font-bold py-2 rounded-lg text-sm flex items-center justify-center gap-1.5"
-                      >
-                        <X size={16} /> Reject
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </>
-        )}
-
-        {/* ================= SECTION 2: FEED ADS & CTAS ================= */}
-        {section === 'ads' && (
-          <div className="space-y-4">
-            <div className="flex justify-between items-center">
-              <div>
-                <h2 className="font-black text-socal-ink text-base">Feed Placements & Sponsored Ads</h2>
-                <p className="text-xs text-slate-500">Rotated organically into the feed every 5 posts.</p>
-              </div>
-              <button
-                onClick={() => setShowAdForm(!showAdForm)}
-                className="bg-socal-orange hover:bg-socal-orange-dark text-white font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-sm"
-              >
-                <Plus size={15} /> New Placement
-              </button>
-            </div>
-
-            {showAdForm && (
-              <form onSubmit={handleCreateAd} className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm space-y-3">
-                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Type</label>
-                    <select
-                      value={adForm.ad_type}
-                      onChange={e => setAdForm({ ...adForm, ad_type: e.target.value })}
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Headline</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Open your home. Save a life."
+                      value={adForm.title}
+                      onChange={e => setAdForm({ ...adForm, title: e.target.value })}
                       className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
-                    >
-                      <option value="mission">Mission CTA (Foster / Volunteer)</option>
-                      <option value="sponsored">Sponsored Ad</option>
-                    </select>
+                    />
                   </div>
-                  {adForm.ad_type === 'sponsored' && (
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Body Copy</label>
+                    <textarea
+                      required
+                      rows={2}
+                      placeholder="Short, mission-aligned message..."
+                      value={adForm.body}
+                      onChange={e => setAdForm({ ...adForm, body: e.target.value })}
+                      className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm resize-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Sponsor Name</label>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Button Text</label>
                       <input
                         type="text"
                         required
-                        placeholder="e.g. SoCal Pet Supply"
-                        value={adForm.sponsor_name}
-                        onChange={e => setAdForm({ ...adForm, sponsor_name: e.target.value })}
+                        value={adForm.cta_text}
+                        onChange={e => setAdForm({ ...adForm, cta_text: e.target.value })}
                         className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
                       />
                     </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Headline</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Open your home. Save a life."
-                    value={adForm.title}
-                    onChange={e => setAdForm({ ...adForm, title: e.target.value })}
-                    className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Body Copy</label>
-                  <textarea
-                    required
-                    rows={2}
-                    placeholder="Short, mission-aligned message..."
-                    value={adForm.body}
-                    onChange={e => setAdForm({ ...adForm, body: e.target.value })}
-                    className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm resize-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Button Text</label>
-                    <input
-                      type="text"
-                      required
-                      value={adForm.cta_text}
-                      onChange={e => setAdForm({ ...adForm, cta_text: e.target.value })}
-                      className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Link URL (internal or https://)</label>
-                    <input
-                      type="text"
-                      required
-                      value={adForm.cta_url}
-                      onChange={e => setAdForm({ ...adForm, cta_url: e.target.value })}
-                      className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex gap-2 pt-1">
-                  <button type="submit" className="flex-1 bg-socal-ink text-white font-bold py-2.5 rounded-xl text-sm">
-                    Save Placement
-                  </button>
-                  <button type="button" onClick={() => setShowAdForm(false)} className="px-4 bg-socal-sand text-slate-600 font-bold rounded-xl text-sm">
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="space-y-3">
-              {ads.map(ad => (
-                <div key={ad.id} className={`bg-white p-4 rounded-xl border shadow-sm flex justify-between items-start gap-3 ${ad.is_active ? 'border-socal-sand-border' : 'border-slate-200 opacity-60'}`}>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                        ad.ad_type === 'sponsored' ? 'bg-socal-plum-light text-socal-plum' : 'bg-socal-orange-light text-socal-orange-dark'
-                      }`}>
-                        {ad.ad_type === 'sponsored' ? `Sponsored • ${ad.sponsor_name || 'Partner'}` : 'Mission CTA'}
-                      </span>
-                      <span className={`text-[10px] font-bold ${ad.is_active ? 'text-emerald-600' : 'text-slate-400'}`}>
-                        {ad.is_active ? 'Active' : 'Paused'}
-                      </span>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Link URL</label>
+                      <input
+                        type="text"
+                        required
+                        value={adForm.cta_url}
+                        onChange={e => setAdForm({ ...adForm, cta_url: e.target.value })}
+                        className="w-full bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-lg text-sm"
+                      />
                     </div>
-                    <h3 className="font-bold text-socal-ink text-sm">{ad.title}</h3>
-                    <p className="text-xs text-slate-600 mt-0.5">{ad.body}</p>
-                    <p className="text-[11px] font-mono text-slate-400 mt-1">{ad.cta_text} → {ad.cta_url}</p>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      onClick={() => handleToggleAd(ad)}
-                      title={ad.is_active ? 'Pause' : 'Activate'}
-                      className="p-2 bg-socal-sand hover:bg-socal-sand-border rounded-lg text-socal-ink"
-                    >
-                      {ad.is_active ? <EyeOff size={15} /> : <Eye size={15} />}
+
+                  <div className="flex gap-2 pt-1">
+                    <button type="submit" className="flex-1 bg-socal-ink text-white font-bold py-2.5 rounded-xl text-sm">
+                      Save Placement
                     </button>
-                    <button
-                      onClick={() => handleDeleteAd(ad.id)}
-                      title="Delete"
-                      className="p-2 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
-                    >
-                      <Trash2 size={15} />
+                    <button type="button" onClick={() => setShowAdForm(false)} className="px-4 bg-socal-sand text-slate-600 font-bold rounded-xl text-sm">
+                      Cancel
                     </button>
                   </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+                </form>
+              )}
 
-        {/* ================= SECTION 3: ABUSE REPORTS ================= */}
-        {section === 'reports' && (
-          <div className="space-y-3">
-            <h2 className="font-black text-socal-ink text-base">Submitted Abuse & Safety Reports ({abuseReports.length})</h2>
-            {abuseReports.length === 0 ? (
-              <div className="bg-white p-8 rounded-xl text-center border border-socal-sand-border">
-                <p className="text-slate-500 font-bold text-sm">No abuse reports submitted.</p>
-              </div>
-            ) : (
-              abuseReports.map(rep => (
-                <div key={rep.id} className="bg-white p-4 rounded-xl border border-rose-200 shadow-sm">
-                  <div className="flex justify-between items-start mb-1">
-                    <span className="text-xs font-extrabold text-rose-700 uppercase">{rep.category}</span>
-                    <span className="text-[11px] text-slate-400">{new Date(rep.created_at).toLocaleDateString()}</span>
-                  </div>
-                  <p className="text-sm text-socal-ink mb-2">{rep.details}</p>
-                  <p className="text-xs text-slate-500">
-                    Animal: <strong>{rep.animals?.name || rep.animal_id}</strong> ({rep.animals?.status || 'Unknown'})
-                  </p>
-                </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {/* ================= SECTION 4: WAITLIST ================= */}
-        {section === 'waitlist' && (
-          <div className="space-y-4">
-            <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="font-black text-socal-ink text-base">Launch Waitlist ({filteredWaitlist.length})</h2>
-                <p className="text-xs text-slate-500">
-                  Emails captured from the landing page for rollout notifications.
-                </p>
-              </div>
-              <button
-                onClick={handleExportWaitlistCsv}
-                disabled={filteredWaitlist.length === 0}
-                className="bg-socal-ink hover:bg-socal-plum disabled:opacity-40 text-white font-bold text-xs px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-colors shrink-0"
-              >
-                <Download size={14} /> Export CSV
-              </button>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <div className="relative flex-1">
-                <Search size={15} className="absolute left-3 top-3 text-slate-400" />
-                <input
-                  type="text"
-                  value={waitlistSearch}
-                  onChange={e => setWaitlistSearch(e.target.value)}
-                  placeholder="Search by email..."
-                  className="w-full bg-white border border-socal-sand-border pl-9 pr-3 py-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-orange"
-                />
-              </div>
-              <select
-                value={waitlistRoleFilter}
-                onChange={e => setWaitlistRoleFilter(e.target.value)}
-                aria-label="Filter waitlist by role"
-                className="bg-white border border-socal-sand-border px-3 py-2.5 rounded-xl text-xs font-bold text-slate-700 outline-none focus:ring-2 focus:ring-socal-orange"
-              >
-                {waitlistRoles.map(role => (
-                  <option key={role} value={role}>
-                    {role === 'all' ? 'All Roles' : role}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {filteredWaitlist.length === 0 ? (
-              <div className="bg-white p-8 rounded-2xl text-center border border-socal-sand-border shadow-sm">
-                <Mail size={24} className="mx-auto text-slate-300 mb-2" />
-                <p className="text-slate-500 font-bold text-sm">No waitlist signups match your filter.</p>
-              </div>
-            ) : (
-              <div className="bg-white rounded-2xl border border-socal-sand-border shadow-sm divide-y divide-socal-sand-border">
-                {filteredWaitlist.map(entry => (
-                  <div key={entry.id} className="p-3.5 flex items-center justify-between gap-3">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                {ads.map(ad => (
+                  <div key={ad.id} className={`bg-white p-4 rounded-2xl border shadow-sm flex justify-between items-start gap-3 ${ad.is_active ? 'border-socal-sand-border' : 'border-slate-200 opacity-60'}`}>
                     <div className="min-w-0">
-                      <p className="font-bold text-sm text-socal-ink truncate">{entry.email}</p>
-                      <div className="flex flex-wrap items-center gap-2 mt-1">
-                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-socal-orange-light text-socal-orange-dark">
-                          {entry.role || 'Neighbor / Supporter'}
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                          ad.ad_type === 'sponsored' ? 'bg-socal-plum-light text-socal-plum' : 'bg-socal-orange-light text-socal-orange-dark'
+                        }`}>
+                          {ad.ad_type === 'sponsored' ? `Sponsored • ${ad.sponsor_name || 'Partner'}` : 'Mission CTA'}
                         </span>
-                        <span className="text-[11px] text-slate-400">
-                          {entry.created_at ? new Date(entry.created_at).toLocaleString() : ''}
+                        <span className={`text-[10px] font-bold ${ad.is_active ? 'text-emerald-600' : 'text-slate-400'}`}>
+                          {ad.is_active ? 'Active' : 'Paused'}
                         </span>
                       </div>
+                      <h4 className="font-bold text-socal-ink text-sm">{ad.title}</h4>
+                      <p className="text-xs text-slate-600 mt-0.5">{ad.body}</p>
+                      <p className="text-[11px] font-mono text-slate-400 mt-1">{ad.cta_text} → {ad.cta_url}</p>
                     </div>
-
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
-                        onClick={() => handleCopyEmail(entry)}
-                        title="Copy email"
-                        className="px-2.5 py-1.5 bg-socal-sand hover:bg-socal-sand-border rounded-lg text-xs font-bold text-socal-ink flex items-center gap-1"
+                        onClick={() => handleToggleAd(ad)}
+                        title={ad.is_active ? 'Pause' : 'Activate'}
+                        className="p-2 bg-socal-sand hover:bg-socal-sand-border rounded-lg text-socal-ink"
                       >
-                        {copiedId === entry.id ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-                        {copiedId === entry.id ? 'Copied' : 'Copy'}
+                        {ad.is_active ? <EyeOff size={15} /> : <Eye size={15} />}
                       </button>
                       <button
-                        onClick={() => handleDeleteWaitlistEntry(entry)}
-                        title="Delete signup"
+                        onClick={() => handleDeleteAd(ad.id)}
+                        title="Delete"
                         className="p-2 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
                       >
                         <Trash2 size={15} />
@@ -806,191 +1054,78 @@ export default function AdminPortal() {
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-        )}
-
-        {/* ================= SECTION 5: COMMUNITY SURVEYS ================= */}
-        {section === 'surveys' && (
-          <div className="space-y-4">
-            {/* Summary Stats */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div className="bg-white p-3.5 rounded-xl border border-socal-sand-border shadow-sm">
-                <span className="block text-[10px] font-bold text-slate-400 uppercase">Total Responses</span>
-                <span className="text-2xl font-black text-socal-ink">{surveys.length}</span>
-              </div>
-              <div className="bg-white p-3.5 rounded-xl border border-socal-sand-border shadow-sm">
-                <span className="block text-[10px] font-bold text-slate-400 uppercase">Early Access Opt-Ins</span>
-                <span className="text-2xl font-black text-socal-orange">{surveyOptInCount}</span>
-              </div>
-              <div className="col-span-2 sm:col-span-1 flex items-center">
-                <button
-                  onClick={handleExportSurveysCsv}
-                  disabled={filteredSurveys.length === 0}
-                  className="w-full h-full bg-socal-ink hover:bg-socal-plum disabled:opacity-40 text-white font-bold text-xs py-3 px-4 rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition-colors"
-                >
-                  <Download size={14} /> Export CSV ({filteredSurveys.length})
-                </button>
-              </div>
             </div>
+          )}
 
-            {/* Top Challenges Breakdown */}
-            {topChallenges.length > 0 && (
-              <div className="bg-white p-4 rounded-xl border border-socal-sand-border shadow-sm space-y-2">
-                <h3 className="text-xs font-black text-socal-ink uppercase tracking-wider">Top Reported Challenges</h3>
-                <div className="space-y-1.5">
-                  {topChallenges.map(([challenge, count]) => (
-                    <div key={challenge} className="flex items-center justify-between gap-3 text-xs">
-                      <span className="text-slate-700 truncate">{challenge}</span>
-                      <span className="bg-socal-plum-light text-socal-plum font-black px-2 py-0.5 rounded-full shrink-0">
-                        {count}
-                      </span>
+          {/* ================= SECTION 5: ABUSE REPORTS ================= */}
+          {section === 'reports' && (
+            <div className="space-y-4">
+              {abuseReports.length === 0 ? (
+                <div className="bg-white p-10 rounded-2xl text-center border border-socal-sand-border">
+                  <p className="text-slate-500 font-bold text-sm">No abuse reports submitted.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  {abuseReports.map(rep => (
+                    <div key={rep.id} className="bg-white p-5 rounded-2xl border border-rose-200 shadow-sm">
+                      <div className="flex justify-between items-start mb-1.5">
+                        <span className="text-xs font-extrabold text-rose-700 uppercase">{rep.category}</span>
+                        <span className="text-xs text-slate-400">{new Date(rep.created_at).toLocaleDateString()}</span>
+                      </div>
+                      <p className="text-sm text-socal-ink mb-2">{rep.details}</p>
+                      <p className="text-xs text-slate-500">
+                        Animal: <strong>{rep.animals?.name || rep.animal_id}</strong> ({rep.animals?.status || 'Unknown'})
+                      </p>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
+          )}
 
-            {/* Filters */}
-            <div className="bg-white p-3 rounded-xl border border-socal-sand-border shadow-sm flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1.5">
-                {['all', 'foster', 'rescue', 'volunteer', 'advocate', 'spotter', 'other'].map((role) => (
-                  <button
-                    key={role}
-                    onClick={() => setSurveyRoleFilter(role)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize transition-colors ${
-                      surveyRoleFilter === role
-                        ? 'bg-socal-ink text-white'
-                        : 'bg-socal-sand text-slate-600 hover:text-socal-ink'
-                    }`}
-                  >
-                    {role}
+          {/* ================= SECTION 6: ADMIN TEAM ================= */}
+          {section === 'team' && (
+            <div className="space-y-4 max-w-2xl">
+              <div className="bg-white p-5 rounded-2xl border border-socal-sand-border shadow-sm">
+                <h3 className="font-black text-socal-ink text-base mb-1">Grant Partner Admin Access</h3>
+                <p className="text-xs text-slate-500 mb-3">Added emails can log in to manage.socalstrays.com or /manage.</p>
+                <form onSubmit={handleAddAdmin} className="flex gap-2">
+                  <input
+                    type="email"
+                    required
+                    placeholder="partner@email.com"
+                    value={newAdminEmail}
+                    onChange={e => setNewAdminEmail(e.target.value)}
+                    className="flex-1 bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-orange"
+                  />
+                  <button type="submit" className="bg-socal-ink hover:bg-socal-plum text-white font-bold px-4 rounded-xl text-sm flex items-center gap-1.5">
+                    <UserPlus size={15} /> Add
                   </button>
-                ))}
+                </form>
               </div>
-              <label className="flex items-center gap-2 text-xs font-bold text-socal-ink cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={surveyOptInOnly}
-                  onChange={(e) => setSurveyOptInOnly(e.target.checked)}
-                  className="h-4 w-4 accent-socal-orange rounded"
-                />
-                Opted-in for Early Access only
-              </label>
-            </div>
 
-            {/* Responses List */}
-            {filteredSurveys.length === 0 ? (
-              <div className="bg-white p-8 rounded-xl text-center border border-socal-sand-border shadow-sm">
-                <ClipboardList size={24} className="mx-auto text-slate-300 mb-2" />
-                <p className="text-slate-500 font-bold text-sm">No survey responses match these filters.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {filteredSurveys.map((entry) => (
-                  <div key={entry.id} className="bg-white rounded-xl border border-socal-sand-border shadow-sm p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        {(entry.roles || []).map((role) => (
-                          <span
-                            key={role}
-                            className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-socal-orange-light text-socal-orange-dark"
-                          >
-                            {role}
-                          </span>
-                        ))}
-                        {entry.wants_updates && (
-                          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                            Early Access Opt-In
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[11px] text-slate-400">
-                          {entry.created_at ? new Date(entry.created_at).toLocaleDateString() : ''}
-                        </span>
-                        <button
-                          onClick={() => handleDeleteSurvey(entry.id)}
-                          title="Delete response"
-                          className="p-1.5 bg-rose-50 hover:bg-rose-100 rounded-lg text-rose-600"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+              <div className="bg-white rounded-2xl border border-socal-sand-border shadow-sm divide-y divide-socal-sand-border">
+                {adminUsers.map(admin => (
+                  <div key={admin.id} className="p-4 flex items-center justify-between">
+                    <div>
+                      <p className="font-bold text-sm text-socal-ink">{admin.email}</p>
+                      <p className="text-[11px] text-slate-400 uppercase font-bold">{admin.role}</p>
                     </div>
-
-                    {entry.challenges?.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {entry.challenges.map((c) => (
-                          <span key={c} className="text-[11px] bg-socal-sand text-slate-700 px-2 py-1 rounded-md border border-socal-sand-border">
-                            {c}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {entry.open_feedback && (
-                      <p className="text-sm text-socal-ink bg-socal-sand/50 p-3 rounded-lg border border-socal-sand-border whitespace-pre-wrap">
-                        {entry.open_feedback}
-                      </p>
-                    )}
-
-                    {entry.wants_updates && (entry.email || entry.phone || entry.social_handle) && (
-                      <div className="flex flex-wrap gap-3 pt-1 text-xs font-semibold text-socal-plum border-t border-socal-sand-border/60">
-                        {entry.email && <span>Email: {entry.email}</span>}
-                        {entry.phone && <span>Phone: {entry.phone}</span>}
-                        {entry.social_handle && <span>Social: {entry.social_handle}</span>}
-                      </div>
+                    {admin.email.toLowerCase() !== 'asdempsey@gmail.com' && (
+                      <button
+                        onClick={() => handleRemoveAdmin(admin)}
+                        className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-3 py-1.5 rounded-lg"
+                      >
+                        Revoke
+                      </button>
                     )}
                   </div>
                 ))}
               </div>
-            )}
-          </div>
-        )}
-
-        {/* ================= SECTION 6: ADMIN TEAM ================= */}
-        {section === 'team' && (
-          <div className="space-y-4">
-            <div className="bg-white p-4 rounded-2xl border border-socal-sand-border shadow-sm">
-              <h2 className="font-black text-socal-ink text-base mb-1">Grant Partner Admin Access</h2>
-              <p className="text-xs text-slate-500 mb-3">Added emails can log in to manage.socalstrays.com or /manage.</p>
-              <form onSubmit={handleAddAdmin} className="flex gap-2">
-                <input
-                  type="email"
-                  required
-                  placeholder="partner@email.com"
-                  value={newAdminEmail}
-                  onChange={e => setNewAdminEmail(e.target.value)}
-                  className="flex-1 bg-socal-sand/60 border border-socal-sand-border p-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-socal-orange"
-                />
-                <button type="submit" className="bg-socal-ink hover:bg-socal-plum text-white font-bold px-4 rounded-xl text-sm flex items-center gap-1.5">
-                  <UserPlus size={15} /> Add
-                </button>
-              </form>
             </div>
-
-            <div className="bg-white rounded-2xl border border-socal-sand-border shadow-sm divide-y divide-socal-sand-border">
-              {adminUsers.map(admin => (
-                <div key={admin.id} className="p-3.5 flex items-center justify-between">
-                  <div>
-                    <p className="font-bold text-sm text-socal-ink">{admin.email}</p>
-                    <p className="text-[11px] text-slate-400 uppercase font-bold">{admin.role}</p>
-                  </div>
-                  {admin.email.toLowerCase() !== 'asdempsey@gmail.com' && (
-                    <button
-                      onClick={() => handleRemoveAdmin(admin)}
-                      className="text-xs font-bold text-rose-600 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg"
-                    >
-                      Revoke
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

@@ -143,6 +143,15 @@ export default function App() {
     return <SurveyPage />;
   }
 
+  const path = window.location.pathname;
+  if (
+    window.location.hostname.startsWith('manage.') ||
+    path === '/manage' ||
+    path === '/admin'
+  ) {
+    return <AdminPortal />;
+  }
+
   // Standalone marketing landing page (live on socalstrays.com, or preview locally at /landing)
   const isMarketingDomain =
     window.location.hostname === 'socalstrays.com' ||
