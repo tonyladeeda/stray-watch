@@ -11,11 +11,6 @@ export function getStripe() {
     throw new Error('Missing STRIPE_SECRET_KEY environment variable.');
   }
 
-  // Guardrail: prevent accidental live-key usage during sandbox integration
-  if (!secretKey.startsWith('sk_test_') && !secretKey.startsWith('rk_test_')) {
-    throw new Error('Sandbox keys only (sk_test_ or rk_test_) are allowed in this environment.');
-  }
-
   if (!stripeClient) {
     stripeClient = new Stripe(secretKey, {
       apiVersion: STRIPE_API_VERSION,
